@@ -3,8 +3,11 @@ import express, { type Express } from 'express';
 import helmet from 'helmet';
 import type pg from 'pg';
 import { authRoutes } from './auth/auth.routes.js';
+import { requireAuth } from './auth/auth.middleware.js';
 import { AuthService } from './auth/auth.service.js';
 import type { Config } from './config.js';
+import { eventRoutes } from './events/event.routes.js';
+import { EventService } from './events/event.service.js';
 import { errorHandler, unknownRouteHandler } from './shared/errorHandler.js';
 
 export interface AppDependencies {
@@ -15,7 +18,7 @@ export interface AppDependencies {
 }
 
 /** Wires the application together. Does not listen, so tests can use it directly. */
-export function createApp({ pool, config }: AppDependencies): Express {
+export function createApp({ pool, config, now }: AppDependencies): Express {
   const app = express();
   app.use(helmet());
   app.use(cors({ origin: config.corsOrigins }));
@@ -28,6 +31,7 @@ export function createApp({ pool, config }: AppDependencies): Express {
 
   const auth = new AuthService(pool, config);
   app.use('/api/auth', authRoutes(auth));
+  app.use('/api/events', requireAuth(auth), eventRoutes(new EventService(pool, now)));
 
   app.use(unknownRouteHandler);
   app.use(errorHandler);

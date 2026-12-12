@@ -5,7 +5,7 @@ import type { Config } from '../config.js';
 import { isUniqueViolation } from '../db/database.js';
 import { conflict, unauthorized } from '../shared/errors.js';
 import type { LoginInput, RegisterInput } from './auth.schemas.js';
-import { findUserByEmail, insertUser, type User } from './user.repository.js';
+import { findUserByEmail, findUserById, insertUser, type User } from './user.repository.js';
 
 export interface Session {
   token: string;
@@ -39,6 +39,25 @@ export class AuthService {
     }
     const { passwordHash: _hidden, ...user } = found;
     return this.startSession(user);
+  }
+
+  /**
+   * Resolves a token to its user. The user is read from the database each time, so a
+   * deleted account or a changed role takes effect before the token expires.
+   */
+  async authenticate(token: string): Promise<User> {
+    const userId = this.verifyToken(token);
+    const user = userId && (await findUserById(this.pool, userId));
+    if (!user) throw unauthorized('Your session is invalid or has expired. Please log in again.');
+    return user;
+  }
+
+  private verifyToken(token: string): string | undefined {
+    try {
+      return jwt.verify(token, this.config.jwtSecret, { algorithms: ['HS256'] }).sub as string;
+    } catch {
+      return undefined;
+    }
   }
 
   private startSession(user: User): Session {
