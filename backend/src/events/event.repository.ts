@@ -1,5 +1,6 @@
 import type { Queryable } from '../db/database.js';
 import type { EventChanges, NewEvent } from './event.schemas.js';
+import type { EventFilters } from './search.schemas.js';
 
 export interface Event extends NewEvent {
   id: string;
@@ -29,14 +30,41 @@ export async function insertEvent(db: Queryable, event: NewEvent): Promise<Event
   return rows[0]!;
 }
 
-export async function findUpcomingEvents(db: Queryable, now: Date): Promise<Event[]> {
+/** Upcoming events, soonest first. Each filter that is present narrows the result. */
+export async function findUpcomingEvents(
+  db: Queryable,
+  now: Date,
+  filters: EventFilters = {},
+): Promise<Event[]> {
+  const conditions = ['deleted_at IS NULL'];
+  const values: unknown[] = [];
+  const where = (comparison: string, value: unknown) => {
+    if (value === undefined) return;
+    values.push(value);
+    conditions.push(`${comparison} $${values.length}`);
+  };
+
+  where('starts_at >', now);
+  where('name ILIKE', containsPattern(filters.name));
+  where('venue ILIKE', containsPattern(filters.venue));
+  where('category =', filters.category);
+  where('starts_at >=', filters.dateFrom);
+  where('starts_at <=', filters.dateTo);
+  where('price >=', filters.minPrice);
+  where('price <=', filters.maxPrice);
+
   const { rows } = await db.query<Event>(
     `SELECT ${EVENT_COLUMNS} FROM events
-     WHERE deleted_at IS NULL AND starts_at > $1
+     WHERE ${conditions.join(' AND ')}
      ORDER BY starts_at, code`,
-    [now],
+    values,
   );
   return rows;
+}
+
+/** Builds a "contains" LIKE pattern in which the user's own wildcards are literal. */
+function containsPattern(text: string | undefined): string | undefined {
+  return text && `%${text.replace(/[\\%_]/g, (character) => `\\${character}`)}%`;
 }
 
 /**

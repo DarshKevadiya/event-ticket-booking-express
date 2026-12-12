@@ -3,12 +3,17 @@ import { requireAdmin } from '../auth/auth.middleware.js';
 import { parseId, validate } from '../shared/validation.js';
 import { addSeatsSchema, createEventSchema, updateEventSchema } from './event.schemas.js';
 import type { EventService } from './event.service.js';
+import { searchEventsSchema } from './search.schemas.js';
 
 export function eventRoutes(events: EventService): Router {
   const router = Router();
 
   router.get('/', async (_req, res) => {
     res.json({ events: await events.listUpcoming() });
+  });
+
+  router.get('/search', async (req, res) => {
+    res.json({ events: await events.listUpcoming(validate(searchEventsSchema, req.query)) });
   });
 
   router.post('/', requireAdmin, async (req, res) => {

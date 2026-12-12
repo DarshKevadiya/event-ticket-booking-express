@@ -11,6 +11,7 @@ import {
   updateEvent,
 } from './event.repository.js';
 import { type EventChanges, MAX_SEATS, type NewEvent } from './event.schemas.js';
+import type { EventFilters } from './search.schemas.js';
 
 export class EventService {
   constructor(
@@ -18,8 +19,8 @@ export class EventService {
     private readonly now: () => Date,
   ) {}
 
-  listUpcoming(): Promise<Event[]> {
-    return findUpcomingEvents(this.pool, this.now());
+  listUpcoming(filters?: EventFilters): Promise<Event[]> {
+    return findUpcomingEvents(this.pool, this.now(), filters);
   }
 
   async create(event: NewEvent): Promise<Event> {
