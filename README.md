@@ -1,0 +1,203 @@
+# Foyer: Event Ticket Booking System
+
+A full-stack app for finding upcoming events and booking tickets. Users register, search
+events, book tickets and cancel bookings. Admins add, edit and delete events, and add seats.
+
+| Part | Technology |
+|---|---|
+| Backend | Node.js, TypeScript, Express 5, Zod, JWT, bcrypt |
+| Database | PostgreSQL, with plain SQL through `pg` |
+| Frontend | React 19, TypeScript, Tailwind CSS 4, Vite |
+| Tests | Vitest, Supertest, Testing Library |
+
+**Tests:** 108 backend tests (97% statement coverage) and 36 frontend tests (99%), all passing.
+See the [test report](docs/TEST_REPORT.md).
+
+![Events page](docs/screenshots/02-events.png)
+
+## Run it locally
+
+You need Node.js 20 or newer and a running PostgreSQL server (developed on version 17).
+
+### 1. Backend
+
+```bash
+cd backend
+npm install
+cp .env.example .env
+```
+
+Open `.env` and set:
+
+- `DATABASE_URL` and `TEST_DATABASE_URL`: your PostgreSQL user, password and port.
+- `JWT_SECRET`: at least 32 characters. The file shows a command that generates one.
+
+Then create the database, load the demo data and start the API on <http://localhost:4000>:
+
+```bash
+npm run db:create
+npm run db:seed
+npm run dev
+```
+
+Migrations run automatically on seeding and on startup.
+
+### 2. Frontend
+
+In a second terminal:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Open <http://localhost:5173>. Requests to `/api` are forwarded to the backend.
+
+### Demo accounts
+
+| Role | Email | Password |
+|---|---|---|
+| Admin | `admin@example.com` | `Admin@12345` |
+| User | `user@example.com` | `User@12345` |
+
+Registration always creates a regular user. To create an admin, or promote an existing user:
+
+```bash
+cd backend
+npm run admin:create -- --name "Asha" --email asha@example.com --password "a-long-password"
+```
+
+### Run the tests
+
+```bash
+cd backend && npm test       # creates and uses the separate TEST_DATABASE_URL database
+cd frontend && npm test
+```
+
+Use `npm run coverage` in either folder for a coverage report. The backend suite wipes its
+database, so it refuses to run unless the database name ends in `_test`.
+
+## API
+
+All routes except register and login need an `Authorization: Bearer <token>` header.
+
+| Method and path | Who | What it does |
+|---|---|---|
+| `POST /api/auth/register` | Anyone | Create an account: `name`, `email`, `password` |
+| `POST /api/auth/login` | Anyone | Log in: `email`, `password` |
+| `GET /api/events` | User | List upcoming events, soonest first |
+| `GET /api/events/search` | User | Filter by `name`, `venue`, `category`, `dateFrom`, `dateTo`, `minPrice`, `maxPrice` |
+| `POST /api/events` | Admin | Add an event |
+| `PUT /api/events/:id` | Admin | Update the details supplied |
+| `DELETE /api/events/:id` | Admin | Delete an event |
+| `POST /api/events/:id/add-seats` | Admin | Add seats: `{ "seats": 50 }` |
+| `POST /api/events/:id/book` | User | Book tickets: `{ "tickets": 2 }` |
+| `GET /api/bookings/me` | User | List my bookings, newest first |
+| `POST /api/bookings/:id/cancel` | Owner | Cancel a booking |
+| `GET /api/health` | Anyone | Check the API and its database |
+
+An event looks like this:
+
+```json
+{
+  "id": "5b1c…",
+  "code": "JAZZ-01",
+  "name": "Midnight Jazz Sessions",
+  "venue": "The Blue Room, Mumbai",
+  "category": "concert",
+  "startsAt": "2026-12-15T15:30:00.000Z",
+  "price": 799,
+  "seatsAvailable": 60
+}
+```
+
+Every error has the same shape. `fields` appears when specific inputs are invalid:
+
+```json
+{ "error": { "code": "VALIDATION_ERROR", "message": "…", "fields": { "tickets": "…" } } }
+```
+
+## Business rules
+
+| Rule | How it is enforced |
+|---|---|
+| Unique event code | Unique index in PostgreSQL. Codes are stored in upper case, so `rock-01` equals `ROCK-01`. |
+| Valid ticket count | Must be a JSON whole number of at least 1. `"2"`, `1.5` and `true` are rejected. |
+| No overselling | The event row is locked from the seat check to the commit, and the database refuses negative seats. |
+| No past events | An event cannot be booked from its exact start time onwards. |
+| Price at time of booking | The total is stored with the booking and never recalculated. |
+| Cancellation | Only the owner, only before the start, only once. The booking row is locked, so two simultaneous requests cannot return the seats twice. |
+
+### Decisions where the brief was open
+
+- **Deleting an event** is refused while anyone holds tickets for it. Otherwise it is hidden
+  rather than erased, so cancelled bookings still show which event they were for.
+- **Admins cannot cancel other people's bookings**, because the brief allows only the owner.
+- **Listing and search return upcoming events only.**
+- **New dates must be in the future** when adding or updating an event.
+- **Prices are in Indian rupees.** The currency is only a display setting in the frontend.
+
+## How the code is organised
+
+```
+backend/src
+  auth/       accounts, login, tokens and access checks
+  events/     event management and search
+  bookings/   booking, history and cancellation
+  db/         connection, transactions, SQL migrations, demo data
+  shared/     errors and input validation
+  cli/        command-line entry points
+frontend/src
+  api/        typed API client
+  auth/       session and page guards
+  components/ pages/ lib/
+```
+
+In the backend, routes handle HTTP, services hold the business rules, and repositories hold the
+SQL. The database pool, configuration and clock are passed in, so tests run against real
+PostgreSQL and can set the time to the millisecond an event starts.
+
+## Screenshots
+
+| | |
+|---|---|
+| **Booking tickets** ![Booking dialog](docs/screenshots/04-book-dialog.png) | **Filtering** ![Search results](docs/screenshots/03-search.png) |
+| **My bookings** ![My bookings](docs/screenshots/05-my-bookings.png) | **Managing events** ![Admin page](docs/screenshots/06-admin.png) |
+| **Duplicate event code** ![Duplicate code error](docs/screenshots/07-admin-duplicate-code.png) | **Registration** ![Registration](docs/screenshots/01-register.png) |
+
+<details>
+<summary>On a phone</summary>
+
+<img src="docs/screenshots/08-mobile-events.png" width="300" alt="Events page on a phone">
+<img src="docs/screenshots/09-mobile-bookings.png" width="300" alt="My bookings on a phone">
+
+</details>
+
+## My AI Usage
+
+### Tools
+
+Claude Code (Claude Opus 5.5) in VS Code.
+
+### How it was used
+
+- **Planning:** I gave Claude the assessment PDF. It summarised the requirements and suggested
+  this stack, and I chose to build with it.
+- **Code and tests:** Claude wrote the backend, the frontend and the tests in this repository.
+  For each feature it wrote the tests first, ran them to see them fail, committed them, and then
+  wrote the code. The commits marked `(red)` and `(green)` show this.
+- **Checking the tests:** Claude removed the database locks on purpose to see whether the
+  concurrency tests would notice. One did not, so it was rewritten (see the commit "make the
+  simultaneous cancellation test deterministic").
+- **Checking the app:** Claude walked through the running app in a real browser, which also
+  produced the screenshots.
+- **Documentation:** Claude drafted this README and generated the test report.
+
+Every commit made with AI names it as a co-author. The chat history is in [`prompts/`](prompts/).
+
+### Reflection
+
+<!-- TODO before submitting: replace this with your own words. What did you review or change,
+     what did you learn, and how did AI affect the way you worked? -->
+_To be written by the author._
