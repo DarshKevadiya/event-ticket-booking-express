@@ -2,6 +2,8 @@ import cors from 'cors';
 import express, { type Express } from 'express';
 import helmet from 'helmet';
 import type pg from 'pg';
+import { authRoutes } from './auth/auth.routes.js';
+import { AuthService } from './auth/auth.service.js';
 import type { Config } from './config.js';
 import { errorHandler, unknownRouteHandler } from './shared/errorHandler.js';
 
@@ -23,6 +25,9 @@ export function createApp({ pool, config }: AppDependencies): Express {
     await pool.query('SELECT 1');
     res.json({ status: 'ok' });
   });
+
+  const auth = new AuthService(pool, config);
+  app.use('/api/auth', authRoutes(auth));
 
   app.use(unknownRouteHandler);
   app.use(errorHandler);
