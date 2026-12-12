@@ -1,7 +1,6 @@
 import type pg from 'pg';
 import { withTransaction } from '../db/database.js';
 import { changeSeats, lockEvent } from '../events/event.repository.js';
-import { throwEventNotFound } from '../events/event.service.js';
 import { conflict, forbidden, notFound } from '../shared/errors.js';
 import {
   type Booking,
@@ -28,7 +27,7 @@ export class BookingService {
    */
   async book(userId: string, eventId: string, tickets: number): Promise<Booking> {
     return withTransaction(this.pool, async (tx) => {
-      const event = (await lockEvent(tx, eventId)) ?? throwEventNotFound();
+      const event = await lockEvent(tx, eventId);
       const now = this.now();
       if (event.startsAt <= now) {
         throw conflict('EVENT_STARTED', 'This event has already started and cannot be booked.');

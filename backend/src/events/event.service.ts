@@ -1,7 +1,7 @@
 import type pg from 'pg';
 import { hasConfirmedBookings } from '../bookings/booking.repository.js';
 import { isUniqueViolation, withTransaction } from '../db/database.js';
-import { badRequest, conflict, notFound } from '../shared/errors.js';
+import { badRequest, conflict } from '../shared/errors.js';
 import {
   changeSeats,
   type Event,
@@ -31,17 +31,17 @@ export class EventService {
 
   async update(id: string, changes: EventChanges): Promise<Event> {
     if (changes.startsAt) this.assertInFuture(changes.startsAt);
-    const event = await rejectDuplicateCode(changes.code, () =>
-      updateEvent(this.pool, id, changes),
-    );
-    return event ?? throwEventNotFound();
+    return rejectDuplicateCode(changes.code, () => updateEvent(this.pool, id, changes));
   }
 
   async remove(id: string): Promise<void> {
     await withTransaction(this.pool, async (tx) => {
-      (await lockEvent(tx, id)) ?? throwEventNotFound();
+      await lockEvent(tx, id);
       if (await hasConfirmedBookings(tx, id)) {
-        throw conflict('EVENT_HAS_BOOKINGS', 'People hold tickets for this event, so it cannot be deleted.');
+        throw conflict(
+          'EVENT_HAS_BOOKINGS',
+          'People hold tickets for this event, so it cannot be deleted.',
+        );
       }
       await softDeleteEvent(tx, id, this.now());
     });
@@ -49,7 +49,7 @@ export class EventService {
 
   async addSeats(id: string, seats: number): Promise<Event> {
     return withTransaction(this.pool, async (tx) => {
-      const event = (await lockEvent(tx, id)) ?? throwEventNotFound();
+      const event = await lockEvent(tx, id);
       if (event.seatsAvailable + seats > MAX_SEATS) {
         throw badRequest('SEAT_LIMIT_EXCEEDED', `An event can have at most ${MAX_SEATS} seats.`);
       }
@@ -63,10 +63,6 @@ export class EventService {
       throw badRequest('VALIDATION_ERROR', message, { startsAt: message });
     }
   }
-}
-
-export function throwEventNotFound(): never {
-  throw notFound('Event not found.');
 }
 
 /** The database enforces unique codes, which also covers two simultaneous requests. */

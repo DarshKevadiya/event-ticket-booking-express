@@ -1,4 +1,5 @@
 import type { Queryable } from '../db/database.js';
+import { notFound } from '../shared/errors.js';
 import type { EventChanges, NewEvent } from './event.schemas.js';
 import type { EventFilters } from './search.schemas.js';
 
@@ -69,21 +70,21 @@ function containsPattern(text: string | undefined): string | undefined {
 
 /**
  * Reads an event and locks its row until the transaction ends, so nobody else can
- * change its seats between our checks and our update.
+ * change its seats between our checks and our update. Throws a 404 if it is missing.
  */
-export async function lockEvent(db: Queryable, id: string): Promise<Event | undefined> {
+export async function lockEvent(db: Queryable, id: string): Promise<Event> {
   const { rows } = await db.query<Event>(
     `SELECT ${EVENT_COLUMNS} FROM events WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
     [id],
   );
-  return rows[0];
+  return rows[0] ?? throwEventNotFound();
 }
 
 export async function updateEvent(
   db: Queryable,
   id: string,
   changes: EventChanges,
-): Promise<Event | undefined> {
+): Promise<Event> {
   const changed = DETAILS.filter((key) => changes[key] !== undefined);
   const { rows } = await db.query<Event>(
     `UPDATE events
@@ -92,7 +93,7 @@ export async function updateEvent(
      RETURNING ${EVENT_COLUMNS}`,
     [id, ...changed.map((key) => changes[key])],
   );
-  return rows[0];
+  return rows[0] ?? throwEventNotFound();
 }
 
 /** Adds `delta` seats (negative to take seats) and returns the updated event. */
@@ -108,4 +109,8 @@ export async function changeSeats(db: Queryable, id: string, delta: number): Pro
 
 export async function softDeleteEvent(db: Queryable, id: string, now: Date): Promise<void> {
   await db.query('UPDATE events SET deleted_at = $2 WHERE id = $1', [id, now]);
+}
+
+function throwEventNotFound(): never {
+  throw notFound('Event not found.');
 }
