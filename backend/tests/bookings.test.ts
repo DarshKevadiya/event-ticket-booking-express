@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createEvent, seatsLeft, validEvent } from './support/events.js';
 import { NOW, setupTestApp } from './support/testApp.js';
 import { registerAdmin, registerUser, type TestUser } from './support/users.js';
@@ -157,7 +157,23 @@ describe('POST /api/bookings/:id/cancel', () => {
   });
 
   it('returns the seats once when cancelled twice at the same moment', async () => {
-    const results = await Promise.all([cancel(bookingId), cancel(bookingId)]);
+    // Holding the event row stops the first cancellation halfway, which guarantees that
+    // the second one arrives while the first is still in progress.
+    const blocker = await pool.connect();
+    await blocker.query('BEGIN');
+    await blocker.query('SELECT 1 FROM events WHERE id = $1 FOR UPDATE', [eventId]);
+    const cancellations = Promise.all([cancel(bookingId), cancel(bookingId)]);
+    await vi.waitFor(async () => {
+      const { rows } = await pool.query(
+        `SELECT count(*)::int AS waiting FROM pg_stat_activity
+         WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+      );
+      expect(rows[0].waiting).toBe(2);
+    });
+    await blocker.query('COMMIT');
+    blocker.release();
+
+    const results = await cancellations;
     expect(results.map((res) => res.status).sort()).toEqual([200, 409]);
     expect(await seatsLeft(api, user, eventId)).toBe(10);
   });
