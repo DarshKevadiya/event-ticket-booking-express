@@ -1,4 +1,5 @@
 import type pg from 'pg';
+import { hasConfirmedBookings } from '../bookings/booking.repository.js';
 import { isUniqueViolation, withTransaction } from '../db/database.js';
 import { badRequest, conflict, notFound } from '../shared/errors.js';
 import {
@@ -39,6 +40,9 @@ export class EventService {
   async remove(id: string): Promise<void> {
     await withTransaction(this.pool, async (tx) => {
       (await lockEvent(tx, id)) ?? throwEventNotFound();
+      if (await hasConfirmedBookings(tx, id)) {
+        throw conflict('EVENT_HAS_BOOKINGS', 'People hold tickets for this event, so it cannot be deleted.');
+      }
       await softDeleteEvent(tx, id, this.now());
     });
   }

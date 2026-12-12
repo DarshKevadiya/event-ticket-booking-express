@@ -5,6 +5,8 @@ import type pg from 'pg';
 import { authRoutes } from './auth/auth.routes.js';
 import { requireAuth } from './auth/auth.middleware.js';
 import { AuthService } from './auth/auth.service.js';
+import { bookingRoutes, eventBookingRoutes } from './bookings/booking.routes.js';
+import { BookingService } from './bookings/booking.service.js';
 import type { Config } from './config.js';
 import { eventRoutes } from './events/event.routes.js';
 import { EventService } from './events/event.service.js';
@@ -31,7 +33,11 @@ export function createApp({ pool, config, now }: AppDependencies): Express {
 
   const auth = new AuthService(pool, config);
   app.use('/api/auth', authRoutes(auth));
-  app.use('/api/events', requireAuth(auth), eventRoutes(new EventService(pool, now)));
+
+  const events = new EventService(pool, now);
+  const bookings = new BookingService(pool, now);
+  app.use('/api/events', requireAuth(auth), eventRoutes(events), eventBookingRoutes(bookings));
+  app.use('/api/bookings', requireAuth(auth), bookingRoutes(bookings));
 
   app.use(unknownRouteHandler);
   app.use(errorHandler);
