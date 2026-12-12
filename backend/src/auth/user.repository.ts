@@ -43,3 +43,7 @@ export async function findUserById(db: Queryable, id: string): Promise<User | un
   const { rows } = await db.query<User>(`SELECT ${USER_COLUMNS} FROM users WHERE id = $1`, [id]);
   return rows[0];
 }
+
+export async function promoteToAdmin(db: Queryable, id: string): Promise<void> {
+  await db.query(`UPDATE users SET role = 'admin' WHERE id = $1`, [id]);
+}
