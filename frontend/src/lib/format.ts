@@ -1,3 +1,5 @@
+import type { Category } from '../api/types';
+
 const LOCALE = 'en-IN';
 
 const rupees = (fractionDigits: number) =>
@@ -44,3 +46,6 @@ export function toLocalInput(iso: string): string {
 
 /** The reverse of `toLocalInput`. */
 export const fromLocalInput = (value: string) => new Date(value).toISOString();
+
+export const formatCategory = (category: Category) =>
+  category.charAt(0).toUpperCase() + category.slice(1);

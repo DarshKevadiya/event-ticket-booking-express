@@ -1,0 +1,48 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/bricolage-grotesque';
+@import '@fontsource-variable/figtree';
+
+@theme {
+  --font-display: 'Bricolage Grotesque Variable', system-ui, sans-serif;
+  --font-sans: 'Figtree Variable', system-ui, sans-serif;
+
+  --color-ink: #1d1a4b;
+  --color-ink-soft: #5a587d;
+  --color-paper: #eeeef6;
+  --color-line: #cfcfe0;
+  --color-marigold: #ffb91d;
+  --color-marigold-deep: #f5a800;
+  --color-danger: #b3203a;
+
+  --color-concert: #b8246b;
+  --color-conference: #0b6e78;
+  --color-sports: #2f6f2a;
+  --color-theatre: #7a3fc0;
+}
+
+@layer base {
+  body {
+    @apply min-h-screen bg-paper font-sans text-ink antialiased;
+  }
+  h1,
+  h2,
+  h3 {
+    @apply font-display;
+  }
+  :focus-visible {
+    @apply outline-3 outline-offset-2 outline-marigold-deep;
+  }
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+/* A ticket with a notch at both ends of the line where the stub tears off. */
+@utility ticket {
+  --notch: 0.6rem;
+  --stub: 6.5rem;
+  mask:
+    radial-gradient(circle var(--notch) at var(--stub) 0, #0000 98%, #000) top / 100% 51% no-repeat,
+    radial-gradient(circle var(--notch) at var(--stub) 100%, #0000 98%, #000) bottom / 100% 51%
+      no-repeat;
+}
