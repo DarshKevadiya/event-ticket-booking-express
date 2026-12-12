@@ -21,5 +21,10 @@ function toAppError(error: unknown): AppError | undefined {
   if (error instanceof SyntaxError && 'body' in error) {
     return badRequest('INVALID_JSON', 'The request body is not valid JSON.');
   }
+  // Other problems Express found in the request itself, such as a body that is too large.
+  if (error instanceof Error && 'status' in error) {
+    const status = Number(error.status);
+    if (status >= 400 && status < 500) return new AppError(status, 'BAD_REQUEST', error.message);
+  }
   return undefined;
 }
