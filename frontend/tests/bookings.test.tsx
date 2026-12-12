@@ -1,0 +1,77 @@
+import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import { apiError, booking, fakeServer, inDays, jazz, renderApp, user } from './support';
+
+const cancelButton = { name: 'Cancel booking' };
+
+describe('my bookings page', () => {
+  it('lists bookings, with a cancel button only where cancelling is possible', async () => {
+    const started = { ...jazz, name: 'Past Show', startsAt: inDays(-2) };
+    const cancelled = { ...jazz, name: 'Skipped Show' };
+    fakeServer({
+      'GET /api/bookings/me': () => [
+        200,
+        {
+          bookings: [
+            booking,
+            { ...booking, id: 'b2', event: started },
+            { ...booking, id: 'b3', event: cancelled, status: 'cancelled', cancelledAt: inDays(0) },
+          ],
+        },
+      ],
+    });
+    renderApp('/bookings', user);
+    const active = await screen.findByRole('article', { name: jazz.name });
+    expect(active).toHaveTextContent('2 tickets');
+    expect(active).toHaveTextContent('₹1,000');
+    expect(within(active).getByRole('button', cancelButton)).toBeEnabled();
+    for (const [name, status] of [
+      ['Past Show', 'Confirmed'],
+      ['Skipped Show', 'Cancelled'],
+    ] as const) {
+      const ticket = screen.getByRole('article', { name });
+      expect(ticket).toHaveTextContent(status);
+      expect(within(ticket).queryByRole('button', cancelButton)).not.toBeInTheDocument();
+    }
+  });
+
+  it('cancels after a confirmation', async () => {
+    let status = 'confirmed';
+    fakeServer({
+      'GET /api/bookings/me': () => [200, { bookings: [{ ...booking, status }] }],
+      'POST /api/bookings/b1/cancel': () => {
+        status = 'cancelled';
+        return [200, { booking }];
+      },
+    });
+    renderApp('/bookings', user);
+    await userEvent.click(await screen.findByRole('button', cancelButton));
+    const dialog = screen.getByRole('dialog');
+    expect(status).toBe('confirmed');
+    await userEvent.click(within(dialog).getByRole('button', cancelButton));
+    expect(await screen.findByText('Cancelled')).toBeInTheDocument();
+    expect(screen.queryByRole('button', cancelButton)).not.toBeInTheDocument();
+  });
+
+  it('can back out of cancelling, and explains a refusal', async () => {
+    fakeServer({
+      'GET /api/bookings/me': () => [200, { bookings: [booking] }],
+      'POST /api/bookings/b1/cancel': () => [409, apiError('EVENT_STARTED', 'Already started.')],
+    });
+    renderApp('/bookings', user);
+    await userEvent.click(await screen.findByRole('button', cancelButton));
+    await userEvent.click(screen.getByRole('button', { name: 'Keep it' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', cancelButton));
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', cancelButton));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Already started.');
+  });
+
+  it('points to the events when there are no bookings', async () => {
+    fakeServer({ 'GET /api/bookings/me': () => [200, { bookings: [] }] });
+    renderApp('/bookings', user);
+    expect(await screen.findByRole('link', { name: 'Browse events' })).toHaveAttribute('href', '/');
+  });
+});
