@@ -31,6 +31,10 @@ export function eventRoutes(events: EventService): Router {
     res.status(204).end();
   });
 
+  router.post('/:id/cancel', requireAdmin, async (req, res) => {
+    res.json(await events.cancel(parseId(req.params.id, 'Event')));
+  });
+
   router.post('/:id/add-seats', requireAdmin, async (req, res) => {
     const id = parseId(req.params.id, 'Event');
     const { seats } = validate(addSeatsSchema, req.body);

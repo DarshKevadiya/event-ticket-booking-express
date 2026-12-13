@@ -7,6 +7,13 @@ export interface Event extends NewEvent {
   id: string;
 }
 
+/** An event as admins see it. Sales count confirmed bookings only. */
+export interface AdminEvent extends Event {
+  cancelledAt: Date | null;
+  ticketsSold: number;
+  revenue: number;
+}
+
 /** API property -> database column, for every editable event detail. */
 const COLUMNS = {
   code: 'code',
@@ -20,6 +27,19 @@ const COLUMNS = {
 
 const DETAILS = Object.keys(COLUMNS) as (keyof NewEvent)[];
 const EVENT_COLUMNS = ['id', ...DETAILS.map((key) => `${COLUMNS[key]} AS "${key}"`)].join(', ');
+
+const SELECT_ADMIN_EVENT = `
+  SELECT ${EVENT_COLUMNS},
+         cancelled_at AS "cancelledAt",
+         sales.tickets AS "ticketsSold",
+         sales.revenue
+  FROM events
+  CROSS JOIN LATERAL (
+    SELECT COALESCE(sum(b.tickets), 0)::int AS tickets,
+           COALESCE(sum(b.total_price), 0) AS revenue
+    FROM bookings b
+    WHERE b.event_id = events.id AND b.status = 'confirmed'
+  ) sales`;
 
 export async function insertEvent(db: Queryable, event: NewEvent): Promise<Event> {
   const { rows } = await db.query<Event>(
@@ -37,7 +57,7 @@ export async function findUpcomingEvents(
   now: Date,
   filters: EventFilters = {},
 ): Promise<Event[]> {
-  const conditions = ['deleted_at IS NULL'];
+  const conditions = ['deleted_at IS NULL', 'cancelled_at IS NULL'];
   const values: unknown[] = [];
   const where = (comparison: string, value: unknown) => {
     if (value === undefined) return;
@@ -72,9 +92,13 @@ function containsPattern(text: string | undefined): string | undefined {
  * Reads an event and locks its row until the transaction ends, so nobody else can
  * change its seats between our checks and our update. Throws a 404 if it is missing.
  */
-export async function lockEvent(db: Queryable, id: string): Promise<Event> {
-  const { rows } = await db.query<Event>(
-    `SELECT ${EVENT_COLUMNS} FROM events WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
+export async function lockEvent(
+  db: Queryable,
+  id: string,
+): Promise<Event & { cancelledAt: Date | null }> {
+  const { rows } = await db.query<Event & { cancelledAt: Date | null }>(
+    `SELECT ${EVENT_COLUMNS}, cancelled_at AS "cancelledAt" FROM events
+     WHERE id = $1 AND deleted_at IS NULL FOR UPDATE`,
     [id],
   );
   return rows[0] ?? throwEventNotFound();
@@ -105,6 +129,18 @@ export async function changeSeats(db: Queryable, id: string, delta: number): Pro
     [id, delta],
   );
   return rows[0]!;
+}
+
+export async function findAdminEvent(db: Queryable, id: string): Promise<AdminEvent> {
+  const { rows } = await db.query<AdminEvent>(
+    `${SELECT_ADMIN_EVENT} WHERE id = $1 AND deleted_at IS NULL`,
+    [id],
+  );
+  return rows[0] ?? throwEventNotFound();
+}
+
+export async function markEventCancelled(db: Queryable, id: string, at: Date): Promise<void> {
+  await db.query('UPDATE events SET cancelled_at = $2 WHERE id = $1', [id, at]);
 }
 
 export async function softDeleteEvent(db: Queryable, id: string, now: Date): Promise<void> {

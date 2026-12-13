@@ -1,13 +1,22 @@
 import type pg from 'pg';
-import { withTransaction } from '../db/database.js';
-import { changeSeats, lockEvent } from '../events/event.repository.js';
+import { type Queryable, withTransaction } from '../db/database.js';
+import {
+  type AdminEvent,
+  changeSeats,
+  findAdminEvent,
+  lockEvent,
+} from '../events/event.repository.js';
+import { assertNotCancelled } from '../events/event.rules.js';
 import { conflict, forbidden, notFound } from '../shared/errors.js';
 import {
+  type AdminBooking,
   type Booking,
+  type Canceller,
+  findAdminBooking,
   findBooking,
+  findBookingsByEvent,
   findBookingsByUser,
   insertBooking,
-  lockBooking,
   markCancelled,
 } from './booking.repository.js';
 
@@ -29,6 +38,7 @@ export class BookingService {
     return withTransaction(this.pool, async (tx) => {
       const event = await lockEvent(tx, eventId);
       const now = this.now();
+      assertNotCancelled(event);
       if (event.startsAt <= now) {
         throw conflict('EVENT_STARTED', 'This event has already started and cannot be booked.');
       }
@@ -42,26 +52,69 @@ export class BookingService {
     });
   }
 
-  /** Cancels a booking and returns its seats. The lock makes a double cancel impossible. */
+  /** Cancels one of the user's own bookings. */
   async cancel(userId: string, bookingId: string): Promise<Booking> {
     return withTransaction(this.pool, async (tx) => {
-      const booking = await lockBooking(tx, bookingId);
-      if (!booking) throw notFound('Booking not found.');
-      if (booking.userId !== userId) {
-        throw forbidden('You can only cancel your own bookings.');
-      }
-      if (booking.status === 'cancelled') {
-        throw conflict('ALREADY_CANCELLED', 'This booking is already cancelled.');
-      }
-      const now = this.now();
-      if (booking.event.startsAt <= now) {
-        throw conflict('EVENT_STARTED', 'This event has already started, so its bookings are final.');
-      }
-
-      await markCancelled(tx, bookingId, now);
-      await changeSeats(tx, booking.event.id, booking.tickets);
-      return { ...booking, status: 'cancelled', cancelledAt: now };
+      await this.cancelBooking(tx, bookingId, 'user', (booking) => {
+        if (booking.userId !== userId) throw forbidden('You can only cancel your own bookings.');
+      });
+      return (await findBooking(tx, bookingId))!;
     });
+  }
+
+  /** Cancels anyone's booking. The other rules are the same as for the user. */
+  async cancelAsAdmin(bookingId: string): Promise<AdminBooking> {
+    return withTransaction(this.pool, async (tx) => {
+      await this.cancelBooking(tx, bookingId, 'admin');
+      return (await findAdminBooking(tx, { id: bookingId }))!;
+    });
+  }
+
+  async listForEvent(eventId: string): Promise<{ event: AdminEvent; bookings: AdminBooking[] }> {
+    const event = await findAdminEvent(this.pool, eventId);
+    return { event, bookings: await findBookingsByEvent(this.pool, eventId) };
+  }
+
+  async findByTicketCode(ticketCode: string): Promise<AdminBooking> {
+    const booking = await findAdminBooking(this.pool, {
+      ticketCode: ticketCode.trim().toUpperCase(),
+    });
+    if (!booking) throw notFound('No booking has this ticket code.');
+    return booking;
+  }
+
+  /**
+   * Cancels a booking, records its refund and returns its seats. Everything that changes a
+   * booking locks the event row first. Two cancellations are therefore handled one after
+   * the other, and cannot deadlock with the whole event being cancelled.
+   */
+  private async cancelBooking(
+    tx: Queryable,
+    bookingId: string,
+    by: Canceller,
+    authorize: (booking: Booking) => void = () => {},
+  ): Promise<void> {
+    const found = await findBooking(tx, bookingId);
+    if (!found) throw notFound('Booking not found.');
+    authorize(found);
+    assertConfirmed(found);
+
+    const event = await lockEvent(tx, found.event.id);
+    const booking = (await findBooking(tx, bookingId))!;
+    assertConfirmed(booking); // It may have been cancelled while we waited for the lock.
+    const now = this.now();
+    if (event.startsAt <= now) {
+      throw conflict('EVENT_STARTED', 'This event has already started, so its bookings are final.');
+    }
+
+    await markCancelled(tx, bookingId, now, by);
+    await changeSeats(tx, event.id, booking.tickets);
+  }
+}
+
+function assertConfirmed(booking: Booking): void {
+  if (booking.status === 'cancelled') {
+    throw conflict('ALREADY_CANCELLED', 'This booking is already cancelled.');
   }
 }
 

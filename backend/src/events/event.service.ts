@@ -1,5 +1,5 @@
 import type pg from 'pg';
-import { hasConfirmedBookings } from '../bookings/booking.repository.js';
+import { cancelEventBookings, hasConfirmedBookings } from '../bookings/booking.repository.js';
 import { isUniqueViolation, withTransaction } from '../db/database.js';
 import { badRequest, conflict } from '../shared/errors.js';
 import {
@@ -8,9 +8,11 @@ import {
   findUpcomingEvents,
   insertEvent,
   lockEvent,
+  markEventCancelled,
   softDeleteEvent,
   updateEvent,
 } from './event.repository.js';
+import { assertNotCancelled } from './event.rules.js';
 import { type EventChanges, MAX_SEATS, type NewEvent } from './event.schemas.js';
 import type { EventFilters } from './search.schemas.js';
 
@@ -31,7 +33,28 @@ export class EventService {
 
   async update(id: string, changes: EventChanges): Promise<Event> {
     if (changes.startsAt) this.assertInFuture(changes.startsAt);
-    return rejectDuplicateCode(changes.code, () => updateEvent(this.pool, id, changes));
+    return rejectDuplicateCode(changes.code, () =>
+      withTransaction(this.pool, async (tx) => {
+        assertNotCancelled(await lockEvent(tx, id));
+        return updateEvent(tx, id, changes);
+      }),
+    );
+  }
+
+  /** Calls the event off: every confirmed booking is cancelled and refunded with it. */
+  async cancel(id: string): Promise<{ cancelledBookings: number; refundedAmount: number }> {
+    return withTransaction(this.pool, async (tx) => {
+      const event = await lockEvent(tx, id);
+      const now = this.now();
+      assertNotCancelled(event);
+      if (event.startsAt <= now) {
+        throw conflict('EVENT_STARTED', 'This event has already started, so it cannot be cancelled.');
+      }
+      const { bookings, tickets, refunded } = await cancelEventBookings(tx, id, now);
+      await changeSeats(tx, id, tickets);
+      await markEventCancelled(tx, id, now);
+      return { cancelledBookings: bookings, refundedAmount: refunded };
+    });
   }
 
   async remove(id: string): Promise<void> {
@@ -50,6 +73,7 @@ export class EventService {
   async addSeats(id: string, seats: number): Promise<Event> {
     return withTransaction(this.pool, async (tx) => {
       const event = await lockEvent(tx, id);
+      assertNotCancelled(event);
       if (event.seatsAvailable + seats > MAX_SEATS) {
         throw badRequest('SEAT_LIMIT_EXCEEDED', `An event can have at most ${MAX_SEATS} seats.`);
       }
