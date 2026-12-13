@@ -7,16 +7,21 @@ import { Button } from '../components/Button';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { LoadState } from '../components/LoadState';
 import { TicketCard } from '../components/TicketCard';
+import { TicketDialog } from '../components/TicketDialog';
 import { useToast } from '../components/Toast';
 import { canCancel } from '../lib/availability';
 import { formatMonth, formatPrice, pluralize } from '../lib/format';
 import { useLoad, useNow } from '../lib/hooks';
+
+const cancelledLabel = (booking: Booking) =>
+  booking.cancelledBy === 'admin' ? 'Cancelled by the organiser' : 'Cancelled';
 
 export function BookingsPage() {
   const { api } = useSession();
   const now = useNow();
   const showToast = useToast();
   const { data: bookings, error, reload } = useLoad(api.myBookings);
+  const [viewing, setViewing] = useState<Booking | null>(null);
   const [cancelling, setCancelling] = useState<Booking | null>(null);
 
   async function cancel(booking: Booking) {
@@ -49,22 +54,32 @@ export function BookingsPage() {
                 details={
                   <BookingDetails
                     booking={booking}
-                    cancelledLabel={
-                      booking.cancelledBy === 'admin' ? 'Cancelled by the organiser' : 'Cancelled'
-                    }
+                    cancelledLabel={cancelledLabel(booking)}
                   />
                 }
                 actions={
-                  canCancel(booking, now) && (
-                    <Button variant="quietDanger" onClick={() => setCancelling(booking)}>
-                      Cancel booking
+                  <>
+                    <Button variant="secondary" onClick={() => setViewing(booking)}>
+                      View ticket
                     </Button>
-                  )
+                    {canCancel(booking, now) && (
+                      <Button variant="quietDanger" onClick={() => setCancelling(booking)}>
+                        Cancel booking
+                      </Button>
+                    )}
+                  </>
                 }
               />
             </li>
           ))}
         </ul>
+      )}
+      {viewing && (
+        <TicketDialog
+          booking={viewing}
+          cancelledLabel={cancelledLabel(viewing)}
+          onClose={() => setViewing(null)}
+        />
       )}
       {cancelling && (
         <ConfirmDialog

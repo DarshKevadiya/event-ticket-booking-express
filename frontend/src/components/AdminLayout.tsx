@@ -3,6 +3,7 @@ import { NavLink, Outlet } from 'react-router';
 const TABS = [
   { to: '/admin', label: 'Events', end: true },
   { to: '/admin/tickets', label: 'Find a ticket' },
+  { to: '/admin/refunds', label: 'Refunds' },
   { to: '/admin/team', label: 'Admins' },
 ];
 
@@ -10,7 +11,7 @@ const TABS = [
 export function AdminLayout() {
   return (
     <main className="mx-auto max-w-5xl px-4 py-8">
-      <nav aria-label="Admin" className="mb-6 flex gap-6 border-b border-line">
+      <nav aria-label="Admin" className="mb-6 flex flex-wrap gap-x-6 border-b border-line">
         {TABS.map(({ label, ...link }) => (
           <NavLink
             key={link.to}

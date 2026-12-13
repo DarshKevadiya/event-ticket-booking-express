@@ -1,22 +1,29 @@
+import { NavLink } from 'react-router';
 import type { Summary } from '../api/types';
 import { formatMoney } from '../lib/format';
 
-/** Totals for the whole business. Shows dashes until they have loaded. */
+/** Totals for the whole business. Each one links to the records behind it. */
 export function SummaryStrip({ summary }: { summary?: Summary }) {
   const figures = [
-    { label: 'Tickets sold', value: summary?.ticketsSold.toLocaleString('en-IN') },
-    { label: 'Revenue', value: summary && formatMoney(summary.revenue) },
-    { label: 'Refunded', value: summary && formatMoney(summary.refunded) },
-    { label: 'Seats left', value: summary?.seatsLeft.toLocaleString('en-IN') },
+    { to: '/admin/sold', label: 'Tickets sold', value: summary?.ticketsSold.toLocaleString('en-IN') },
+    { to: '/admin/revenue', label: 'Revenue', value: summary && formatMoney(summary.revenue) },
+    { to: '/admin/refunds', label: 'Refunded', value: summary && formatMoney(summary.refunded) },
+    { to: '/admin/seats', label: 'Seats left', value: summary?.seatsLeft.toLocaleString('en-IN') },
   ];
   return (
-    <dl className="mb-6 grid grid-cols-2 gap-x-6 gap-y-4 rounded-xl bg-white p-4 sm:grid-cols-4 sm:px-6">
-      {figures.map(({ label, value }) => (
-        <div key={label}>
-          <dt className="text-sm text-ink-soft">{label}</dt>
-          <dd className="font-display text-3xl font-extrabold">{value ?? '–'}</dd>
-        </div>
+    <nav aria-label="Totals" className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4">
+      {figures.map(({ to, label, value }) => (
+        <NavLink
+          key={to}
+          to={to}
+          className={({ isActive }) =>
+            `rounded-xl bg-white p-4 ring-inset hover:ring-2 hover:ring-ink ${isActive ? 'ring-2 ring-ink' : 'ring-1 ring-line'}`
+          }
+        >
+          <span className="block text-sm text-ink-soft underline">{label}</span>
+          <span className="block font-display text-3xl font-extrabold">{value ?? '–'}</span>
+        </NavLink>
       ))}
-    </dl>
+    </nav>
   );
 }

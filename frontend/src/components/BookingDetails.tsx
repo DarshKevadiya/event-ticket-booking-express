@@ -20,6 +20,9 @@ export function BookingDetails({ booking, cancelledLabel = 'Cancelled' }: Bookin
         </span>
       </p>
       <p className="mt-1 text-sm text-ink-soft">Booked {formatDateTime(booking.bookedAt)}</p>
+      {booking.cancelledAt && (
+        <p className="mt-1 text-sm text-ink-soft">Cancelled {formatDateTime(booking.cancelledAt)}</p>
+      )}
       {booking.refundId && (
         <p className="mt-1 text-sm">
           {formatPrice(booking.totalPrice)} refunded to {booking.paymentId}

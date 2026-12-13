@@ -11,10 +11,12 @@ import { conflict, forbidden, notFound } from '../shared/errors.js';
 import {
   type AdminBooking,
   type Booking,
+  type BookingStatus,
   type Canceller,
   findAdminBooking,
   findBooking,
   findBookingsByEvent,
+  findBookingsByStatus,
   findBookingsByUser,
   insertBooking,
   markCancelled,
@@ -73,6 +75,10 @@ export class BookingService {
   async listForEvent(eventId: string): Promise<{ event: AdminEvent; bookings: AdminBooking[] }> {
     const event = await findAdminEvent(this.pool, eventId);
     return { event, bookings: await findBookingsByEvent(this.pool, eventId) };
+  }
+
+  listByStatus(status: BookingStatus): Promise<AdminBooking[]> {
+    return findBookingsByStatus(this.pool, status);
   }
 
   async findByTicketCode(ticketCode: string): Promise<AdminBooking> {

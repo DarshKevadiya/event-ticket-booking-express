@@ -107,6 +107,19 @@ export async function findAdminBooking(
   return rows[0] && toBooking(rows[0]);
 }
 
+/** Bookings of every event with this status. The most recently booked or cancelled come first. */
+export async function findBookingsByStatus(
+  db: Queryable,
+  status: BookingStatus,
+): Promise<AdminBooking[]> {
+  const { rows } = await db.query<Row<AdminBooking>>(
+    `${SELECT_ADMIN_BOOKING} WHERE b.status = $1
+     ORDER BY COALESCE(b.cancelled_at, b.booked_at) DESC`,
+    [status],
+  );
+  return rows.map((row) => toBooking(row));
+}
+
 export async function findBookingsByEvent(
   db: Queryable,
   eventId: string,

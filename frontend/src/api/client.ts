@@ -69,6 +69,9 @@ export function createApi(token: string | null, onSessionExpired: () => void) {
       request<{ cancelledBookings: number; refundedAmount: number }>('POST', `/events/${id}/cancel`),
     eventBookings: (id: string) =>
       request<{ event: AdminEvent; bookings: AdminBooking[] }>('GET', `/admin/events/${id}/bookings`),
+    bookingsByStatus: async (status: Booking['status']) =>
+      (await request<{ bookings: AdminBooking[] }>('GET', `/admin/bookings?status=${status}`))
+        .bookings,
     findBooking: async (ticketCode: string) => {
       const path = `/admin/bookings/by-code/${encodeURIComponent(ticketCode)}`;
       return (await request<{ booking: AdminBooking }>('GET', path)).booking;

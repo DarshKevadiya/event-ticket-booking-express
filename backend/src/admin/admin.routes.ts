@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { currentUser } from '../auth/auth.middleware.js';
 import { emailSchema } from '../auth/auth.schemas.js';
+import { bookingStatusSchema } from '../bookings/booking.schemas.js';
 import type { BookingService } from '../bookings/booking.service.js';
 import type { EventService } from '../events/event.service.js';
 import { eventPeriodSchema, searchEventsSchema } from '../events/search.schemas.js';
@@ -34,6 +35,11 @@ export function adminRoutes({ events, bookings, team, readSummary }: AdminRouteD
 
   router.get('/events/:id/bookings', async (req, res) => {
     res.json(await bookings.listForEvent(parseId(req.params.id, 'Event')));
+  });
+
+  router.get('/bookings', async (req, res) => {
+    const { status } = validate(bookingStatusSchema, req.query);
+    res.json({ bookings: await bookings.listByStatus(status) });
   });
 
   router.get('/bookings/by-code/:ticketCode', async (req, res) => {
