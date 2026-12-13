@@ -2,7 +2,7 @@ import { render } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { vi } from 'vitest';
 import { App } from '../src/App';
-import type { Booking, TicketEvent, User } from '../src/api/types';
+import type { AdminBooking, AdminEvent, Booking, TicketEvent, User } from '../src/api/types';
 
 const DAY = 24 * 60 * 60 * 1000;
 export const inDays = (days: number) => new Date(Date.now() + days * DAY).toISOString();
@@ -31,7 +31,20 @@ export const booking: Booking = {
   bookedAt: inDays(-1),
   status: 'confirmed',
   cancelledAt: null,
+  cancelledBy: null,
+  refundId: null,
 };
+
+export const adminJazz: AdminEvent = { ...jazz, cancelledAt: null, ticketsSold: 0, revenue: 0 };
+export const adminBooking: AdminBooking = {
+  ...booking,
+  customer: { name: 'Ravi', email: 'ravi@example.com' },
+};
+export const refund = {
+  status: 'cancelled',
+  cancelledAt: inDays(0),
+  refundId: 'RFD-112233445566',
+} as const;
 
 interface Call {
   method: string;

@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { apiError, booking, fakeServer, inDays, jazz, renderApp, user } from './support';
+import { apiError, booking, fakeServer, inDays, jazz, refund, renderApp, user } from './support';
 
 const cancelButton = { name: 'Cancel booking' };
 
@@ -49,6 +49,16 @@ describe('my bookings page', () => {
     const unpaid = within(screen.getByRole('article', { name: 'Free Run' }));
     expect(unpaid.getByText('Ticket code').nextSibling).toHaveTextContent('TKT-FREE');
     expect(unpaid.queryByText('Payment ID')).not.toBeInTheDocument();
+  });
+
+  it('shows the refund of a cancelled booking, and who cancelled it', async () => {
+    const cancelled = { ...booking, ...refund, cancelledBy: 'admin' };
+    fakeServer({ 'GET /api/bookings/me': () => [200, { bookings: [cancelled] }] });
+    renderApp('/bookings', user);
+    const ticket = await screen.findByRole('article', { name: jazz.name });
+    expect(ticket).toHaveTextContent('Cancelled by the organiser');
+    expect(ticket).toHaveTextContent('₹1,000 refunded to PAY-F5E4D3C2B1A0');
+    expect(within(ticket).getByText('Refund ID').nextSibling).toHaveTextContent('RFD-112233445566');
   });
 
   it('cancels after a confirmation', async () => {
