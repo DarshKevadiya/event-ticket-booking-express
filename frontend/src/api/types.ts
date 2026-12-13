@@ -30,6 +30,9 @@ export interface TicketEvent extends EventDetails {
 
 export interface Booking {
   id: string;
+  ticketCode: string;
+  /** Null for free bookings. */
+  paymentId: string | null;
   event: Omit<TicketEvent, 'price' | 'seatsAvailable'>;
   tickets: number;
   totalPrice: number;

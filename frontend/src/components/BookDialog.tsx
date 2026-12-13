@@ -22,7 +22,9 @@ export function BookDialog({ event, onClose }: BookDialogProps) {
 
   const { submit, submitting, message } = useSubmit(async () => {
     const booking = await api.book(event.id, tickets);
-    showToast(`Booked ${pluralize(booking.tickets, 'ticket')} for ${event.name}.`);
+    showToast(
+      `Booked ${pluralize(booking.tickets, 'ticket')} for ${event.name}. Ticket code: ${booking.ticketCode}`,
+    );
     onClose();
   });
 

@@ -85,6 +85,19 @@ function BookingDetails({ booking }: { booking: Booking }) {
         </span>
       </p>
       <p className="mt-1 text-sm text-ink-soft">Booked {formatDateTime(booking.bookedAt)}</p>
+      <dl className="mt-3 flex flex-wrap gap-x-8 gap-y-2">
+        <Reference label="Ticket code" value={booking.ticketCode} />
+        {booking.paymentId && <Reference label="Payment ID" value={booking.paymentId} />}
+      </dl>
     </>
+  );
+}
+
+function Reference({ label, value }: { label: string; value: string }) {
+  return (
+    <div>
+      <dt className="text-sm text-ink-soft">{label}</dt>
+      <dd className="font-mono font-semibold select-all">{value}</dd>
+    </div>
   );
 }

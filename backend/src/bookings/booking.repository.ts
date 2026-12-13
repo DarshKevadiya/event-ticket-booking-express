@@ -5,6 +5,10 @@ export type BookingStatus = 'confirmed' | 'cancelled';
 
 export interface Booking {
   id: string;
+  /** Unique reference for the customer, such as TKT-9F86D081884C. */
+  ticketCode: string;
+  /** Unique payment reference. Null for free bookings, which have no payment. */
+  paymentId: string | null;
   userId: string;
   event: Pick<Event, 'id' | 'code' | 'name' | 'venue' | 'category' | 'startsAt'>;
   tickets: number;
@@ -23,6 +27,8 @@ export interface NewBooking {
 
 const SELECT_BOOKING = `
   SELECT b.id,
+         b.ticket_code AS "ticketCode",
+         b.payment_id AS "paymentId",
          b.user_id AS "userId",
          json_build_object('id', e.id, 'code', e.code, 'name', e.name,
                            'venue', e.venue, 'category', e.category) AS event,
@@ -45,11 +51,15 @@ const toBooking = ({ startsAt, event, ...booking }: BookingRow): Booking => ({
   event: { ...event, startsAt },
 });
 
-/** PostgreSQL computes the total, so the money arithmetic is exact. */
+/**
+ * PostgreSQL computes the total, so the money arithmetic is exact. It also generates the
+ * ticket code and, unless the event is free, the payment ID.
+ */
 export async function insertBooking(db: Queryable, booking: NewBooking): Promise<string> {
   const { rows } = await db.query<{ id: string }>(
-    `INSERT INTO bookings (user_id, event_id, tickets, total_price, booked_at)
-     SELECT $1, e.id, $3::int, e.price * $3::int, $4
+    `INSERT INTO bookings (user_id, event_id, tickets, total_price, booked_at, payment_id)
+     SELECT $1, e.id, $3::int, e.price * $3::int, $4,
+            CASE WHEN e.price > 0 THEN new_reference('PAY') END
      FROM events e WHERE e.id = $2
      RETURNING id`,
     [booking.userId, booking.eventId, booking.tickets, booking.bookedAt],
