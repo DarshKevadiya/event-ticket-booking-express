@@ -28,6 +28,7 @@ const cancelEvent = (id = eventId) => api.post(`/api/events/${id}/cancel`).set(a
 it('keeps regular users out of the admin booking endpoints', async () => {
   const { id, ticketCode } = await book(1);
   for (const attempt of [
+    api.get('/api/admin/bookings?status=confirmed'),
     api.get(`/api/admin/events/${eventId}/bookings`),
     api.get(`/api/admin/bookings/by-code/${ticketCode}`),
     api.post(`/api/admin/bookings/${id}/cancel`),
@@ -77,6 +78,49 @@ describe('GET /api/admin/events/:id/bookings', () => {
   it('answers 404 for an unknown event', async () => {
     const res = await api.get(`/api/admin/events/${UNKNOWN_ID}/bookings`).set(admin.auth);
     expect(res.status).toBe(404);
+  });
+});
+
+describe('GET /api/admin/bookings', () => {
+  const list = (status: string) => api.get(`/api/admin/bookings?status=${status}`).set(admin.auth);
+
+  it('lists the confirmed bookings of every event with their customers, newest first', async () => {
+    const other = await createEvent(api, admin, { code: 'JAZZ-01', name: 'Jazz' });
+    await book(1);
+    setNow(new Date(NOW.getTime() + 1000));
+    await book(2, await registerUser(api, 'Ravi'), other.id);
+    await adminCancel((await book(3)).id);
+
+    const { bookings } = (await list('confirmed')).body;
+    expect(bookings).toHaveLength(2);
+    expect(bookings[0]).toMatchObject({
+      tickets: 2,
+      event: { name: 'Jazz' },
+      customer: { name: 'Ravi', email: 'ravi@example.com' },
+      paymentId: expect.any(String),
+    });
+    expect(bookings[1]).toMatchObject({ tickets: 1, customer: { name: 'Asha' } });
+  });
+
+  it('lists cancelled bookings with their refunds, last cancelled first', async () => {
+    const first = await book(1);
+    const second = await book(2);
+    await adminCancel(second.id);
+    setNow(new Date(NOW.getTime() + 1000));
+    await api.post(`/api/bookings/${first.id}/cancel`).set(user.auth);
+
+    const { bookings } = (await list('cancelled')).body;
+    expect(bookings.map((b: { id: string }) => b.id)).toEqual([first.id, second.id]);
+    expect(bookings[0]).toMatchObject({
+      cancelledBy: 'user',
+      refundId: expect.stringMatching(REFUND_ID),
+      customer: { email: 'asha@example.com' },
+    });
+  });
+
+  it('requires a known status', async () => {
+    expect((await list('lost')).body.error.fields).toHaveProperty('status');
+    expect((await list('')).status).toBe(400);
   });
 });
 

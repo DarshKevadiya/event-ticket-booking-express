@@ -1,6 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
+import { formatDateTime } from '../src/lib/format';
 import { apiError, booking, fakeServer, inDays, jazz, refund, renderApp, user } from './support';
 
 const cancelButton = { name: 'Cancel booking' };
@@ -59,6 +60,41 @@ describe('my bookings page', () => {
     expect(ticket).toHaveTextContent('Cancelled by the organiser');
     expect(ticket).toHaveTextContent('₹1,000 refunded to PAY-F5E4D3C2B1A0');
     expect(within(ticket).getByText('Refund ID').nextSibling).toHaveTextContent('RFD-112233445566');
+  });
+
+  it('opens a ticket with its QR code and every detail', async () => {
+    fakeServer({ 'GET /api/bookings/me': () => [200, { bookings: [booking] }] });
+    renderApp('/bookings', user);
+    await userEvent.click(await screen.findByRole('button', { name: 'View ticket' }));
+    const ticket = screen.getByRole('dialog', { name: jazz.name });
+    const code = 'TKT-0A1B2C3D4E5F';
+    expect(within(ticket).getByRole('img', { name: `QR code for ${code}` })).toBeInTheDocument();
+    for (const text of [
+      'Blue Room',
+      formatDateTime(jazz.startsAt),
+      user.name,
+      user.email,
+      '2 tickets',
+      '₹1,000',
+      'Confirmed',
+      code,
+      'PAY-F5E4D3C2B1A0',
+    ]) {
+      expect(ticket).toHaveTextContent(text);
+    }
+    await userEvent.click(within(ticket).getByRole('button', { name: 'Close' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('has no QR code on a cancelled ticket, only its refund', async () => {
+    const cancelled = { ...booking, ...refund, cancelledBy: 'user' };
+    fakeServer({ 'GET /api/bookings/me': () => [200, { bookings: [cancelled] }] });
+    renderApp('/bookings', user);
+    await userEvent.click(await screen.findByRole('button', { name: 'View ticket' }));
+    const ticket = screen.getByRole('dialog');
+    expect(within(ticket).queryByRole('img')).not.toBeInTheDocument();
+    expect(ticket).toHaveTextContent('This ticket is cancelled and can no longer be used.');
+    expect(ticket).toHaveTextContent('RFD-112233445566');
   });
 
   it('cancels after a confirmation', async () => {
