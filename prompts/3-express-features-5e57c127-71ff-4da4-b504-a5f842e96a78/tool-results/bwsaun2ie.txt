@@ -1,0 +1,860 @@
+import { Navigate, Route, Routes } from 'react-router';
+import { RequireAdmin, RequireSession } from './auth/guards';
+import { SessionProvider } from './auth/session';
+import { Layout } from './components/Layout';
+import { ToastProvider } from './components/Toast';
+import { AdminPage } from './pages/AdminPage';
+import { BookingsPage } from './pages/BookingsPage';
+import { EventsPage } from './pages/EventsPage';
+import { LoginPage } from './pages/LoginPage';
+import { RegisterPage } from './pages/RegisterPage';
+
+export function App() {
+  return (
+    <SessionProvider>
+      <ToastProvider>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/register" element={<RegisterPage />} />
+          <Route element={<RequireSession />}>
+            <Route element={<Layout />}>
+              <Route index element={<EventsPage />} />
+              <Route path="/bookings" element={<BookingsPage />} />
+              <Route element={<RequireAdmin />}>
+                <Route path="/admin" element={<AdminPage />} />
+              </Route>
+            </Route>
+          </Route>
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </ToastProvider>
+    </SessionProvider>
+  );
+}
+import { Navigate, Outlet, useLocation } from 'react-router';
+import { useSession } from './session';
+
+/** Sends visitors to login and remembers which page they wanted. */
+export function RequireSession() {
+  const { user } = useSession();
+  const { pathname } = useLocation();
+  return user ? <Outlet /> : <Navigate to="/login" replace state={{ from: pathname }} />;
+}
+
+/** Only hides the page. The API enforces the admin role on every request. */
+export function RequireAdmin() {
+  const { user } = useSession();
+  return user?.role === 'admin' ? <Outlet /> : <Navigate to="/" replace />;
+}
+import { createContext, type ReactNode, useContext, useMemo, useState } from 'react';
+import { type Api, createApi } from '../api/client';
+import type { Session, User } from '../api/types';
+
+const STORAGE_KEY = 'session';
+
+interface SessionContextValue {
+  user: User | null;
+  /** API client that already carries the token of the current user. */
+  api: Api;
+  logIn: (session: Session) => void;
+  logOut: () => void;
+}
+
+const SessionContext = createContext<SessionContextValue | null>(null);
+
+export function SessionProvider({ children }: { children: ReactNode }) {
+  const [session, setSession] = useState(readSavedSession);
+
+  const value = useMemo(() => {
+    const logIn = (next: Session) => {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      setSession(next);
+    };
+    const logOut = () => {
+      localStorage.removeItem(STORAGE_KEY);
+      setSession(null);
+    };
+    return {
+      user: session?.user ?? null,
+      api: createApi(session?.token ?? null, logOut),
+      logIn,
+      logOut,
+    };
+  }, [session]);
+
+  return <SessionContext value={value}>{children}</SessionContext>;
+}
+
+export function useSession(): SessionContextValue {
+  const value = useContext(SessionContext);
+  if (!value) throw new Error('useSession must be used inside SessionProvider');
+  return value;
+}
+
+function readSavedSession(): Session | null {
+  try {
+    return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null');
+  } catch {
+    return null;
+  }
+}
+@import 'tailwindcss';
+@import '@fontsource-variable/bricolage-grotesque';
+@import '@fontsource-variable/figtree';
+
+@theme {
+  --font-display: 'Bricolage Grotesque Variable', system-ui, sans-serif;
+  --font-sans: 'Figtree Variable', system-ui, sans-serif;
+
+  --color-ink: #1d1a4b;
+  --color-ink-soft: #5a587d;
+  --color-paper: #eeeef6;
+  --color-line: #cfcfe0;
+  --color-marigold: #ffb91d;
+  --color-marigold-deep: #f5a800;
+  --color-danger: #b3203a;
+
+  --color-concert: #b8246b;
+  --color-conference: #0b6e78;
+  --color-sports: #2f6f2a;
+  --color-theatre: #7a3fc0;
+}
+
+@layer base {
+  body {
+    @apply min-h-screen bg-paper font-sans text-ink antialiased;
+  }
+  h1,
+  h2,
+  h3 {
+    @apply font-display;
+  }
+  :focus-visible {
+    @apply outline-3 outline-offset-2 outline-marigold-deep;
+  }
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+/* A ticket with a notch at both ends of the line where the stub tears off. */
+@utility ticket {
+  --notch: 0.6rem;
+  --stub: 6.5rem;
+  mask:
+    radial-gradient(circle var(--notch) at var(--stub) 0, #0000 98%, #000) top / 100% 51% no-repeat,
+    radial-gradient(circle var(--notch) at var(--stub) 100%, #0000 98%, #000) bottom / 100% 51%
+      no-repeat;
+}
+import { Link, NavLink, Outlet } from 'react-router';
+import { useSession } from '../auth/session';
+import { Logo } from './Logo';
+
+export function Layout() {
+  const { user, logOut } = useSession();
+  const links = [
+    { to: '/', label: 'Events' },
+    { to: '/bookings', label: 'My bookings' },
+    ...(user?.role === 'admin' ? [{ to: '/admin', label: 'Manage events' }] : []),
+  ];
+
+  return (
+    <>
+      <header className="bg-ink text-white">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-6 gap-y-1 px-4 py-3">
+          <Link to="/" className="mr-auto">
+            <Logo />
+          </Link>
+          <nav className="order-last flex w-full gap-5 sm:order-none sm:w-auto">
+            {links.map(({ to, label }) => (
+              <NavLink
+                key={to}
+                to={to}
+                className={({ isActive }) =>
+                  `border-b-2 py-2 font-medium ${isActive ? 'border-marigold' : 'border-transparent text-white/75 hover:text-white'}`
+                }
+              >
+                {label}
+              </NavLink>
+            ))}
+          </nav>
+          <span className="max-w-32 truncate text-white/75">{user?.name}</span>
+          <button type="button" onClick={logOut} className="py-2 font-medium hover:text-marigold">
+            Log out
+          </button>
+        </div>
+      </header>
+      <Outlet />
+    </>
+  );
+}
+import { CATEGORIES, type EventFilters } from '../api/types';
+import { formatCategory } from '../lib/format';
+import { InputField } from './Field';
+
+interface FilterBarProps {
+  filters: EventFilters;
+  onChange: (filters: EventFilters) => void;
+}
+
+export function FilterBar({ filters, onChange }: FilterBarProps) {
+  const bind = (key: keyof EventFilters) => ({
+    value: filters[key],
+    onChange: (event: { target: { value: string } }) =>
+      onChange({ ...filters, [key]: event.target.value }),
+  });
+
+  return (
+    <search className="block space-y-4">
+      <fieldset className="flex flex-wrap gap-2">
+        <legend className="sr-only">Category</legend>
+        {(['', ...CATEGORIES] as const).map((category) => (
+          <label
+            key={category}
+            className="flex min-h-11 cursor-pointer items-center rounded-full px-4 font-medium ring-1 ring-white/40 ring-inset has-checked:bg-marigold has-checked:text-ink has-checked:ring-0 has-focus-visible:outline-3 has-focus-visible:outline-offset-2 has-focus-visible:outline-marigold"
+          >
+            <input
+              type="radio"
+              name="category"
+              className="sr-only"
+              checked={filters.category === category}
+              onChange={() => onChange({ ...filters, category })}
+            />
+            {category === '' ? 'All' : formatCategory(category)}
+          </label>
+        ))}
+      </fieldset>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <InputField label="Event name" type="search" className="col-span-2" {...bind('name')} />
+        <InputField label="Venue" type="search" className="col-span-2" {...bind('venue')} />
+        <InputField label="From date" type="date" {...bind('dateFrom')} />
+        <InputField label="To date" type="date" {...bind('dateTo')} />
+        <InputField label="Lowest price (₹)" type="number" min="0" {...bind('minPrice')} />
+        <InputField label="Highest price (₹)" type="number" min="0" {...bind('maxPrice')} />
+      </div>
+    </search>
+  );
+}
+import type { ReactNode } from 'react';
+import type { TicketEvent } from '../api/types';
+import { formatMonth, formatPrice, pluralize } from '../lib/format';
+import { TicketCard } from './TicketCard';
+
+const FEW_SEATS = 10;
+
+interface EventAgendaProps {
+  /** Sorted by start time, as the API returns them. */
+  events: TicketEvent[];
+  renderActions: (event: TicketEvent) => ReactNode;
+}
+
+/** Events in date order under a heading for each month. */
+export function EventAgenda({ events, renderActions }: EventAgendaProps) {
+  const months = new Map<string, TicketEvent[]>();
+  for (const event of events) {
+    const month = formatMonth(event.startsAt);
+    months.set(month, [...(months.get(month) ?? []), event]);
+  }
+
+  return (
+    <div className="space-y-10">
+      {[...months].map(([month, monthEvents]) => (
+        <section key={month}>
+          <h2 className="mb-3 text-2xl font-bold">{month}</h2>
+          <ul className="space-y-3">
+            {monthEvents.map((event) => (
+              <li key={event.id}>
+                <TicketCard
+                  event={event}
+                  details={<PriceAndSeats event={event} />}
+                  actions={renderActions(event)}
+                />
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function PriceAndSeats({ event }: { event: TicketEvent }) {
+  const { price, seatsAvailable } = event;
+  const runningLow = seatsAvailable > 0 && seatsAvailable <= FEW_SEATS;
+  return (
+    <p className="flex flex-wrap gap-x-4">
+      <span className="font-semibold">{formatPrice(price)}</span>
+      <span className={runningLow ? 'font-semibold text-danger' : 'text-ink-soft'}>
+        {seatsAvailable === 0 ? 'No seats left' : `${pluralize(seatsAvailable, 'seat')} left`}
+      </span>
+    </p>
+  );
+}
+import type { ReactNode } from 'react';
+import { useSubmit } from '../lib/hooks';
+import { Alert } from './Alert';
+import { Button } from './Button';
+import { Dialog } from './Dialog';
+
+interface ConfirmDialogProps {
+  title: string;
+  confirmLabel: string;
+  onConfirm: () => Promise<void>;
+  onClose: () => void;
+  children: ReactNode;
+}
+
+/** Asks before an action that cannot be undone. */
+export function ConfirmDialog({
+  title,
+  confirmLabel,
+  onConfirm,
+  onClose,
+  children,
+}: ConfirmDialogProps) {
+  const { submit, submitting, message } = useSubmit(onConfirm);
+  return (
+    <Dialog title={title} onClose={onClose}>
+      <div className="mt-3 space-y-4">
+        <p className="text-ink-soft">{children}</p>
+        {message && <Alert>{message}</Alert>}
+        <div className="flex flex-wrap justify-end gap-3 pt-2">
+          <Button variant="secondary" onClick={onClose}>
+            Keep it
+          </Button>
+          <Button variant="danger" disabled={submitting} onClick={submit}>
+            {confirmLabel}
+          </Button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+import { type ReactNode, useEffect, useId, useRef } from 'react';
+
+interface DialogProps {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+}
+
+/** Modal window. The native element handles focus trapping, Escape and the backdrop. */
+export function Dialog({ title, onClose, children }: DialogProps) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+
+  useEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+
+  return (
+    <dialog
+      ref={ref}
+      aria-labelledby={titleId}
+      onCancel={(event) => {
+        // Let React remove the dialog instead of the browser.
+        event.preventDefault();
+        onClose();
+      }}
+      className="m-auto w-[min(32rem,calc(100vw-2rem))] rounded-2xl bg-white p-6 text-ink shadow-2xl backdrop:bg-ink/60"
+    >
+      <h2 id={titleId} className="text-2xl leading-tight font-bold">
+        {title}
+      </h2>
+      {children}
+    </dialog>
+  );
+}
+import { type FormEvent, useState } from 'react';
+import type { TicketEvent } from '../api/types';
+import { useSession } from '../auth/session';
+import { pluralize } from '../lib/format';
+import { useSubmit } from '../lib/hooks';
+import { Alert } from './Alert';
+import { Button } from './Button';
+import { Dialog } from './Dialog';
+import { InputField } from './Field';
+import { useToast } from './Toast';
+
+interface AddSeatsDialogProps {
+  event: TicketEvent;
+  onClose: () => void;
+}
+
+export function AddSeatsDialog({ event, onClose }: AddSeatsDialogProps) {
+  const { api } = useSession();
+  const showToast = useToast();
+  const [seats, setSeats] = useState('');
+  const { submit, submitting, message, fields } = useSubmit(async () => {
+    await api.addSeats(event.id, Number(seats));
+    showToast(`Added ${pluralize(Number(seats), 'seat')} to ${event.name}.`);
+    onClose();
+  });
+
+  function handleSubmit(formEvent: FormEvent) {
+    formEvent.preventDefault();
+    void submit();
+  }
+
+  return (
+    <Dialog title={`Add seats to ${event.name}`} onClose={onClose}>
+      <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+        <InputField
+          label="Seats to add"
+          type="number"
+          min="1"
+          step="1"
+          required
+          hint={`${pluralize(event.seatsAvailable, 'seat')} available now.`}
+          error={fields.seats}
+          value={seats}
+          onChange={(change) => setSeats(change.target.value)}
+        />
+        {message && <Alert>{message}</Alert>}
+        <div className="flex flex-wrap justify-end gap-3">
+          <Button variant="secondary" onClick={onClose}>
+            Close
+          </Button>
+          <Button type="submit" disabled={submitting}>
+            Add seats
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+import type { ButtonHTMLAttributes } from 'react';
+
+const VARIANTS = {
+  primary: 'bg-marigold text-ink enabled:hover:bg-marigold-deep',
+  secondary: 'bg-white text-ink ring-1 ring-inset ring-line enabled:hover:ring-ink',
+  danger: 'bg-danger text-white enabled:hover:brightness-90',
+  quietDanger: 'text-danger ring-1 ring-inset ring-line enabled:hover:ring-danger',
+};
+
+interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: keyof typeof VARIANTS;
+}
+
+export function Button({ variant = 'primary', className = '', ...props }: ButtonProps) {
+  return (
+    <button
+      type="button"
+      className={`min-h-11 rounded-lg px-4 font-semibold whitespace-nowrap transition disabled:bg-line/60 disabled:text-ink-soft disabled:ring-0 ${VARIANTS[variant]} ${className}`}
+      {...props}
+    />
+  );
+}
+import { type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, useId } from 'react';
+
+const CONTROL =
+  'mt-1 block h-11 w-full min-w-0 rounded-lg border border-line bg-white px-3 text-ink placeholder:text-ink-soft/70 aria-invalid:border-danger';
+
+interface FieldProps {
+  label: string;
+  error?: string;
+  hint?: string;
+}
+
+type InputFieldProps = FieldProps & InputHTMLAttributes<HTMLInputElement>;
+
+export function InputField({ label, error, hint, className = '', ...input }: InputFieldProps) {
+  const id = useId();
+  const note = error ?? hint;
+  return (
+    <div className={className}>
+      <label htmlFor={id} className="text-sm font-medium">
+        {label}
+      </label>
+      <input
+        id={id}
+        className={CONTROL}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={note && `${id}-note`}
+        {...input}
+      />
+      {note && (
+        <p id={`${id}-note`} className={`mt-1 text-sm ${error ? 'text-danger' : 'text-ink-soft'}`}>
+          {note}
+        </p>
+      )}
+    </div>
+  );
+}
+
+type SelectFieldProps = SelectHTMLAttributes<HTMLSelectElement> & {
+  label: string;
+  children: ReactNode;
+};
+
+export function SelectField({ label, children, ...select }: SelectFieldProps) {
+  const id = useId();
+  return (
+    <div>
+      <label htmlFor={id} className="text-sm font-medium">
+        {label}
+      </label>
+      <select id={id} className={CONTROL} {...select}>
+        {children}
+      </select>
+    </div>
+  );
+}
+import type { ReactNode } from 'react';
+
+export function Alert({ children }: { children: ReactNode }) {
+  return (
+    <div role="alert" className="rounded-lg bg-danger/10 px-4 py-3 text-danger">
+      {children}
+    </div>
+  );
+}
+import { Alert } from './Alert';
+
+/** What a page shows while its data is missing: an error with a retry, or a placeholder. */
+export function LoadState({ error, onRetry }: { error?: string; onRetry: () => void }) {
+  if (error) {
+    return (
+      <Alert>
+        {error}{' '}
+        <button type="button" onClick={onRetry} className="font-semibold underline">
+          Try again
+        </button>
+      </Alert>
+    );
+  }
+  return (
+    <div aria-busy="true" aria-label="Loading" className="space-y-3">
+      {[1, 2, 3].map((row) => (
+        <div key={row} className="ticket h-32 animate-pulse rounded-xl bg-white motion-reduce:animate-none" />
+      ))}
+    </div>
+  );
+}
+import type { Booking, TicketEvent } from '../api/types';
+
+export type BookingState = 'open' | 'soldOut' | 'started';
+
+export function bookingState(
+  event: Pick<TicketEvent, 'startsAt' | 'seatsAvailable'>,
+  now: Date,
+): BookingState {
+  if (new Date(event.startsAt) <= now) return 'started';
+  return event.seatsAvailable === 0 ? 'soldOut' : 'open';
+}
+
+export function canCancel(
+  booking: Pick<Booking, 'status'> & { event: Pick<Booking['event'], 'startsAt'> },
+  now: Date,
+): boolean {
+  return booking.status === 'confirmed' && new Date(booking.event.startsAt) > now;
+}
+import type { Category } from '../api/types';
+
+const LOCALE = 'en-IN';
+
+const rupees = (fractionDigits: number) =>
+  new Intl.NumberFormat(LOCALE, {
+    style: 'currency',
+    currency: 'INR',
+    minimumFractionDigits: fractionDigits,
+    maximumFractionDigits: fractionDigits,
+  });
+const wholeRupees = rupees(0);
+const rupeesAndPaise = rupees(2);
+
+export function formatPrice(amount: number): string {
+  if (amount === 0) return 'Free';
+  return (Number.isInteger(amount) ? wholeRupees : rupeesAndPaise).format(amount);
+}
+
+const dateTime = new Intl.DateTimeFormat(LOCALE, {
+  weekday: 'short',
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+});
+const time = new Intl.DateTimeFormat(LOCALE, { hour: 'numeric', minute: '2-digit' });
+const weekday = new Intl.DateTimeFormat(LOCALE, { weekday: 'short' });
+const month = new Intl.DateTimeFormat(LOCALE, { month: 'long', year: 'numeric' });
+
+export const formatDateTime = (iso: string) => dateTime.format(new Date(iso));
+export const formatTime = (iso: string) => time.format(new Date(iso));
+export const formatWeekday = (iso: string) => weekday.format(new Date(iso));
+export const formatMonth = (iso: string) => month.format(new Date(iso));
+
+export const pluralize = (count: number, noun: string) =>
+  `${count.toLocaleString(LOCALE)} ${noun}${count === 1 ? '' : 's'}`;
+
+/** ISO instant -> value of an <input type="datetime-local"> in the user's time zone. */
+export function toLocalInput(iso: string): string {
+  const date = new Date(iso);
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+  return local.toISOString().slice(0, 16);
+}
+
+/** The reverse of `toLocalInput`. */
+export const fromLocalInput = (value: string) => new Date(value).toISOString();
+
+export const formatCategory = (category: Category) =>
+  category.charAt(0).toUpperCase() + category.slice(1);
+import { useCallback, useEffect, useState } from 'react';
+import { ApiError } from '../api/client';
+
+/** The current time, refreshed regularly so events "start" while the page is open. */
+export function useNow(refreshMs = 15_000): Date {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), refreshMs);
+    return () => clearInterval(timer);
+  }, [refreshMs]);
+  return now;
+}
+
+/** Follows `value`, but only after it has stopped changing for `delayMs`. */
+export function useDebounced<T>(value: T, delayMs = 300): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), delayMs);
+    return () => clearTimeout(timer);
+  }, [value, delayMs]);
+  return settled;
+}
+
+/**
+ * Loads data when the page opens and whenever `load` changes (wrap it in useCallback).
+ * Earlier data stays visible while new data loads, and late answers are dropped.
+ */
+export function useLoad<T>(load: () => Promise<T>) {
+  const [data, setData] = useState<T>();
+  const [error, setError] = useState<string>();
+  const [version, setVersion] = useState(0);
+
+  useEffect(() => {
+    let outdated = false;
+    load().then(
+      (result) => {
+        if (outdated) return;
+        setData(result);
+        setError(undefined);
+      },
+      (reason: Error) => {
+        if (!outdated) setError(reason.message);
+      },
+    );
+    return () => {
+      outdated = true;
+    };
+  }, [load, version]);
+
+  const reload = useCallback(() => setVersion((current) => current + 1), []);
+  return { data, error, reload };
+}
+
+/** Tracks a form submission: whether it is running, and why it failed. */
+export function useSubmit(action: () => Promise<void>) {
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<ApiError>();
+
+  async function submit() {
+    setSubmitting(true);
+    setError(undefined);
+    try {
+      await action();
+    } catch (reason) {
+      if (!(reason instanceof ApiError)) throw reason;
+      setError(reason);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  const fields = error?.fields ?? {};
+  // A problem shown next to its field is not repeated above the form.
+  const message = Object.keys(fields).length > 0 ? undefined : error?.message;
+  return { submit, submitting, message, fields };
+}
+import { fireEvent, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import { fromLocalInput } from '../src/lib/format';
+import { admin, apiError, fakeServer, jazz, renderApp, user } from './support';
+
+const list = { 'GET /api/events': () => [200, { events: [jazz] }] as [number, unknown] };
+const row = () => screen.findByRole('article', { name: jazz.name });
+const openFrom = async (button: string) => {
+  await userEvent.click(within(await row()).getByRole('button', { name: button }));
+  return screen.getByRole('dialog');
+};
+
+describe('admin page', () => {
+  it('is hidden from regular users, who land on the events', async () => {
+    fakeServer(list);
+    renderApp('/admin', user);
+    expect(await screen.findByRole('button', { name: 'Book' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Manage events' })).not.toBeInTheDocument();
+  });
+
+  it('adds an event', async () => {
+    const calls = fakeServer({ ...list, 'POST /api/events': () => [201, { event: jazz }] });
+    renderApp('/admin', admin);
+    await userEvent.click(screen.getByRole('button', { name: 'Add event' }));
+    const form = within(screen.getByRole('dialog'));
+    await userEvent.type(form.getByLabelText('Event code'), 'NEW-1');
+    await userEvent.type(form.getByLabelText('Name'), 'New Show');
+    await userEvent.type(form.getByLabelText('Venue'), 'Main Hall');
+    await userEvent.selectOptions(form.getByLabelText('Category'), 'theatre');
+    fireEvent.change(form.getByLabelText('Starts'), { target: { value: '2031-01-02T19:30' } });
+    await userEvent.type(form.getByLabelText('Ticket price (₹)'), '99.50');
+    await userEvent.type(form.getByLabelText('Seats available'), '40');
+    await userEvent.click(form.getByRole('button', { name: 'Add event' }));
+
+    expect(await screen.findByRole('status')).toHaveTextContent('New Show');
+    expect(calls.find((call) => call.method === 'POST')!.body).toEqual({
+      code: 'NEW-1',
+      name: 'New Show',
+      venue: 'Main Hall',
+      category: 'theatre',
+      startsAt: fromLocalInput('2031-01-02T19:30'),
+      price: 99.5,
+      seatsAvailable: 40,
+    });
+  });
+
+  it('edits details without sending seats, so recent bookings are not overwritten', async () => {
+    const calls = fakeServer({ ...list, 'PUT /api/events/e1': () => [200, { event: jazz }] });
+    renderApp('/admin', admin);
+    const form = within(await openFrom('Edit'));
+    expect(form.getByLabelText('Name')).toHaveValue(jazz.name);
+    expect(form.queryByLabelText('Seats available')).not.toBeInTheDocument();
+    await userEvent.clear(form.getByLabelText('Name'));
+    await userEvent.type(form.getByLabelText('Name'), 'Renamed');
+    await userEvent.click(form.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Renamed');
+    const body = calls.find((call) => call.method === 'PUT')!.body;
+    expect(body).toMatchObject({ name: 'Renamed', code: 'JAZZ-01' });
+    expect(body).not.toHaveProperty('seatsAvailable');
+  });
+
+  it('shows a duplicate code error inside the form', async () => {
+    fakeServer({
+      ...list,
+      'PUT /api/events/e1': () => [409, apiError('EVENT_CODE_TAKEN', 'Code in use.')],
+    });
+    renderApp('/admin', admin);
+    const dialog = within(await openFrom('Edit'));
+    await userEvent.click(dialog.getByRole('button', { name: 'Save changes' }));
+    expect(await dialog.findByRole('alert')).toHaveTextContent('Code in use.');
+  });
+
+  it('adds seats', async () => {
+    const calls = fakeServer({
+      ...list,
+      'POST /api/events/e1/add-seats': () => [200, { event: jazz }],
+    });
+    renderApp('/admin', admin);
+    const dialog = within(await openFrom('Add seats'));
+    await userEvent.type(dialog.getByLabelText('Seats to add'), '50');
+    await userEvent.click(dialog.getByRole('button', { name: 'Add seats' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Added 50 seats');
+    expect(calls.find((call) => call.method === 'POST')!.body).toEqual({ seats: 50 });
+  });
+
+  it('deletes after a confirmation', async () => {
+    let events = [jazz];
+    fakeServer({
+      'GET /api/events': () => [200, { events }],
+      'DELETE /api/events/e1': () => {
+        events = [];
+        return [204];
+      },
+    });
+    renderApp('/admin', admin);
+    const dialog = within(await openFrom('Delete'));
+    await userEvent.click(dialog.getByRole('button', { name: 'Delete event' }));
+    expect(await screen.findByText(/No upcoming events/)).toBeInTheDocument();
+  });
+});
+import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import { apiError, fakeServer, jazz, renderApp, user } from './support';
+
+const events = () => [200, { events: [jazz] }] as [number, unknown];
+
+describe('authentication', () => {
+  it('sends a visitor to login and then back to the page they wanted', async () => {
+    const calls = fakeServer({
+      'POST /api/auth/login': () => [200, { token: 'tok', user }],
+      'GET /api/bookings/me': () => [200, { bookings: [] }],
+    });
+    renderApp('/bookings', null);
+    await userEvent.type(screen.getByLabelText('Email'), user.email);
+    await userEvent.type(screen.getByLabelText('Password'), 'secret-123');
+    await userEvent.click(screen.getByRole('button', { name: 'Log in' }));
+    expect(await screen.findByRole('heading', { name: 'My bookings' })).toBeInTheDocument();
+    expect(calls[0]!.body).toEqual({ email: user.email, password: 'secret-123' });
+  });
+
+  it('shows why a login failed', async () => {
+    fakeServer({
+      'POST /api/auth/login': () => [401, apiError('UNAUTHORIZED', 'Incorrect email or password.')],
+    });
+    renderApp('/login', null);
+    await userEvent.type(screen.getByLabelText('Email'), user.email);
+    await userEvent.type(screen.getByLabelText('Password'), 'wrong');
+    await userEvent.click(screen.getByRole('button', { name: 'Log in' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Incorrect email or password.');
+  });
+
+  it('registers and opens the events page', async () => {
+    fakeServer({
+      'POST /api/auth/register': () => [201, { token: 'tok', user }],
+      'GET /api/events': events,
+    });
+    renderApp('/register', null);
+    await userEvent.type(screen.getByLabelText('Name'), 'Asha');
+    await userEvent.type(screen.getByLabelText('Email'), user.email);
+    await userEvent.type(screen.getByLabelText('Password'), 'secret-123');
+    await userEvent.click(screen.getByRole('button', { name: 'Create account' }));
+    expect(await screen.findByRole('heading', { name: jazz.name })).toBeInTheDocument();
+  });
+
+  it('puts a server validation message on the field it belongs to', async () => {
+    const message = 'Password is too long.';
+    fakeServer({
+      'POST /api/auth/register': () => [400, apiError('VALIDATION_ERROR', message, { password: message })],
+    });
+    renderApp('/register', null);
+    await userEvent.type(screen.getByLabelText('Name'), 'Asha');
+    await userEvent.type(screen.getByLabelText('Email'), user.email);
+    await userEvent.type(screen.getByLabelText('Password'), 'secret-123');
+    await userEvent.click(screen.getByRole('button', { name: 'Create account' }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.getByLabelText('Password')).toBeInvalid();
+  });
+
+  it('logs out', async () => {
+    fakeServer({ 'GET /api/events': events });
+    renderApp('/', user);
+    await userEvent.click(screen.getByRole('button', { name: 'Log out' }));
+    expect(screen.getByRole('button', { name: 'Log in' })).toBeInTheDocument();
+    expect(localStorage.getItem('session')).toBeNull();
+  });
+
+  it('returns to login when the session has expired', async () => {
+    fakeServer({ 'GET /api/events': () => [401, apiError('UNAUTHORIZED', 'Expired.')] });
+    renderApp('/', user);
+    expect(await screen.findByRole('button', { name: 'Log in' })).toBeInTheDocument();
+  });
+
+  it('ignores a damaged saved session', () => {
+    localStorage.setItem('session', '{broken');
+    renderApp('/', null);
+    expect(screen.getByRole('button', { name: 'Log in' })).toBeInTheDocument();
+  });
+});

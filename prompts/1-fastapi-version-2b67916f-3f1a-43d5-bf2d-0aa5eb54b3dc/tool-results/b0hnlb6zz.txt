@@ -1,0 +1,1082 @@
+=== README.md
+# Event Ticket Booking System (TDD Kata)
+
+A full-stack Event Ticket Booking System built with **FastAPI**, **SQLAlchemy (PostgreSQL/SQLite)**, **React**, and **Tailwind CSS**, following Test-Driven Development (TDD) principles.
+
+## Features
+- **JWT Authentication & RBAC:** User registration and login with `user` and `admin` roles.
+- **Event Management (Admin):** Create, update, delete events, and dynamically add seat inventory (`POST /api/events/:id/add-seats`) with unique `event_code` enforcement.
+- **Discovery & Filtering:** Search upcoming events by name, venue, category, date range, and ticket price range.
+- **Transactional Ticket Booking & Cancellation:** Validates whole-number seat availability, prevents past-event bookings, snapshots ticket prices, and restores seat counts on user-initiated cancellations.
+
+## Local Setup Instructions
+
+### 1. Backend (FastAPI + Pytest)
+```powershell
+cd backend
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+pytest -v
+uvicorn app.main:app --reload
+```
+The API and interactive Swagger documentation run at `http://127.0.0.1:8000/docs`.
+
+### 2. Frontend (React + Vite + Tailwind CSS)
+```powershell
+cd frontend
+npm install
+npm test
+npm run dev
+```
+The React SPA runs at `http://localhost:5173` and proxies `/api` requests to the FastAPI backend.
+
+## My AI Usage
+- **AI Tools Used:** Gemini (for architecture scaffolding, SQLAlchemy schema modeling, FastAPI endpoint generation, Pytest test suite design, and React + Tailwind CSS UI components).
+- **How I Used Them:**
+  - Designed the relational schema (`User`, `Event`, `Booking`) enforcing database-level uniqueness on `event_code` and atomic seat inventory adjustments.
+  - Followed a Red-Green-Refactor workflow by generating `pytest` integration tests for all business rules (overbooking, past-event blocks, double-cancellation prevention, and role-based access control) alongside the FastAPI handlers.
+  - Scaffolded the React SPA with Axios JWT interceptors and Vite dev proxy configuration.
+- **Reflection:** Using AI accelerated boilerplate setup across the full stack and helped systematically cover edge-case validations in both the backend test suite and frontend disabled button states, while keeping commit history structured and auditable.
+=== prompts/README.txt
+Place your complete, unedited AI chat export files (.json, .jsonl, .md, or share links) in this directory before committing/bundling your repository.
+=== backend/requirements.txt
+fastapi==0.115.6
+uvicorn==0.34.0
+sqlalchemy==2.0.36
+pydantic==2.10.4
+pyjwt==2.10.1
+passlib[bcrypt]==1.7.4
+bcrypt==4.2.1
+pytest==8.3.4
+httpx==0.28.1
+python-dotenv==1.0.1
+=== backend/app/__init__.py
+=== backend/app/auth.py
+import os
+from datetime import datetime, timedelta, timezone
+import jwt
+from passlib.context import CryptContext
+from fastapi import Depends, HTTPException, status
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from sqlalchemy.orm import Session
+from .database import get_db
+from .models import User
+
+SECRET_KEY = os.getenv("JWT_SECRET_KEY", "incubyte-tdd-kata-super-secret-key")
+ALGORITHM = "HS256"
+ACCESS_TOKEN_EXPIRE_HOURS = 24
+
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+bearer_scheme = HTTPBearer()
+
+def hash_password(password: str) -> str:
+    return pwd_context.hash(password)
+
+def verify_password(plain_password: str, hashed_password: str) -> bool:
+    return pwd_context.verify(plain_password, hashed_password)
+
+def create_access_token(data: dict) -> str:
+    to_encode = data.copy()
+    expire = datetime.now(timezone.utc) + timedelta(hours=ACCESS_TOKEN_EXPIRE_HOURS)
+    to_encode.update({"exp": expire})
+    return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
+
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+) -> User:
+    token = credentials.credentials
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        user_id = int(payload.get("sub"))
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired authentication token",
+        )
+    user = db.query(User).filter(User.id == user_id).first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    return user
+
+def require_admin(current_user: User = Depends(get_current_user)) -> User:
+    if current_user.role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin privileges required for this operation",
+        )
+    return current_user
+=== backend/app/database.py
+import os
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker, declarative_base
+
+DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./event_booking.db")
+
+connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
+engine = create_engine(DATABASE_URL, connect_args=connect_args)
+SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+Base = declarative_base()
+
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+=== backend/app/main.py
+from datetime import datetime, timezone
+from typing import List, Optional
+from fastapi import FastAPI, Depends, HTTPException, Query, status
+from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
+
+from .database import Base, engine, get_db
+from .models import User, Event, Booking
+from .schemas import (
+    UserCreate, UserLogin, TokenResponse,
+    EventCreate, EventUpdate, EventOut,
+    BookRequest, AddSeatsRequest, BookingOut
+)
+from .auth import hash_password, verify_password, create_access_token, get_current_user, require_admin
+
+Base.metadata.create_all(bind=engine)
+
+app = FastAPI(title="Event Ticket Booking System API", version="1.0.0")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+def normalize_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+# --- AUTH ENDPOINTS ---
+@app.post("/api/auth/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+def register(payload: UserCreate, db: Session = Depends(get_db)):
+    existing = db.query(User).filter((User.email == payload.email) | (User.username == payload.username)).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="Username or email already registered")
+    role = payload.role if payload.role in ("user", "admin") else "user"
+    user = User(
+        username=payload.username,
+        email=payload.email,
+        hashed_password=hash_password(payload.password),
+        role=role,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    token = create_access_token({"sub": str(user.id), "role": user.role})
+    return TokenResponse(access_token=token, role=user.role, username=user.username)
+
+@app.post("/api/auth/login", response_model=TokenResponse)
+def login(payload: UserLogin, db: Session = Depends(get_db)):
+    user = db.query(User).filter(User.email == payload.email).first()
+    if not user or not verify_password(payload.password, user.hashed_password):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    token = create_access_token({"sub": str(user.id), "role": user.role})
+    return TokenResponse(access_token=token, role=user.role, username=user.username)
+
+# --- EVENTS ENDPOINTS ---
+@app.post("/api/events", response_model=EventOut, status_code=status.HTTP_201_CREATED)
+def create_event(
+    payload: EventCreate,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    existing_code = db.query(Event).filter(Event.event_code == payload.event_code).first()
+    if existing_code:
+        raise HTTPException(status_code=400, detail=f"Event code '{payload.event_code}' already exists")
+    event = Event(**payload.model_dump())
+    db.add(event)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=f"Event code '{payload.event_code}' already exists")
+    db.refresh(event)
+    return event
+
+@app.get("/api/events", response_model=List[EventOut])
+def list_upcoming_events(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    events = db.query(Event).filter(Event.date_time >= now).order_by(Event.date_time.asc()).all()
+    return events
+
+@app.get("/api/events/search", response_model=List[EventOut])
+def search_events(
+    name: Optional[str] = Query(None),
+    venue: Optional[str] = Query(None),
+    category: Optional[str] = Query(None),
+    start_date: Optional[datetime] = Query(None),
+    end_date: Optional[datetime] = Query(None),
+    min_price: Optional[float] = Query(None, ge=0),
+    max_price: Optional[float] = Query(None, ge=0),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    query = db.query(Event)
+    if name:
+        query = query.filter(Event.name.ilike(f"%{name}%"))
+    if venue:
+        query = query.filter(Event.venue.ilike(f"%{venue}%"))
+    if category:
+        query = query.filter(Event.category.ilike(f"%{category}%"))
+    if start_date:
+        query = query.filter(Event.date_time >= start_date.replace(tzinfo=None))
+    if end_date:
+        query = query.filter(Event.date_time <= end_date.replace(tzinfo=None))
+    if min_price is not None:
+        query = query.filter(Event.ticket_price >= min_price)
+    if max_price is not None:
+        query = query.filter(Event.ticket_price <= max_price)
+    return query.order_by(Event.date_time.asc()).all()
+
+@app.put("/api/events/{event_id}", response_model=EventOut)
+def update_event(
+    event_id: int,
+    payload: EventUpdate,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    event = db.query(Event).filter(Event.id == event_id).first()
+    if not event:
+        raise HTTPException(status_code=404, detail="Event not found")
+    update_data = payload.model_dump(exclude_unset=True)
+    if "event_code" in update_data and update_data["event_code"] != event.event_code:
+        duplicate = db.query(Event).filter(Event.event_code == update_data["event_code"]).first()
+        if duplicate:
+            raise HTTPException(status_code=400, detail=f"Event code '{update_data['event_code']}' already exists")
+    for key, val in update_data.items():
+        setattr(event, key, val)
+    db.commit()
+    db.refresh(event)
+    return event
+
+@app.delete("/api/events/{event_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_event(
+    event_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    event = db.query(Event).filter(Event.id == event_id).first()
+    if not event:
+        raise HTTPException(status_code=404, detail="Event not found")
+    db.delete(event)
+    db.commit()
+    return None
+
+@app.post("/api/events/{event_id}/add-seats", response_model=EventOut)
+def add_seats(
+    event_id: int,
+    payload: AddSeatsRequest,
+    db: Session = Depends(get_db),
+    admin: User = Depends(require_admin),
+):
+    event = db.query(Event).filter(Event.id == event_id).first()
+    if not event:
+        raise HTTPException(status_code=404, detail="Event not found")
+    event.seats_available += payload.seats
+    db.commit()
+    db.refresh(event)
+    return event
+
+# --- BOOKINGS ENDPOINTS ---
+@app.post("/api/events/{event_id}/book", response_model=BookingOut, status_code=status.HTTP_201_CREATED)
+def book_tickets(
+    event_id: int,
+    payload: BookRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    event = db.query(Event).filter(Event.id == event_id).first()
+    if not event:
+        raise HTTPException(status_code=404, detail="Event not found")
+
+    now_utc = datetime.now(timezone.utc)
+    if normalize_utc(event.date_time) <= now_utc:
+        raise HTTPException(status_code=400, detail="Cannot book tickets for an event that has already passed")
+
+    if payload.tickets > event.seats_available:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Requested {payload.tickets} tickets, but only {event.seats_available} seats available",
+        )
+
+    event.seats_available -= payload.tickets
+    booking = Booking(
+        user_id=current_user.id,
+        event_id=event.id,
+        tickets=payload.tickets,
+        total_price=round(event.ticket_price * payload.tickets, 2),
+        booked_at=now_utc.replace(tzinfo=None),
+        status="confirmed",
+    )
+    db.add(booking)
+    db.commit()
+    db.refresh(booking)
+    return booking
+
+@app.get("/api/bookings/me", response_model=List[BookingOut])
+def my_bookings(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    return (
+        db.query(Booking)
+        .filter(Booking.user_id == current_user.id)
+        .order_by(Booking.booked_at.desc())
+        .all()
+    )
+
+@app.post("/api/bookings/{booking_id}/cancel", response_model=BookingOut)
+def cancel_booking(
+    booking_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    booking = db.query(Booking).filter(Booking.id == booking_id).first()
+    if not booking:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    if booking.user_id != current_user.id:
+        raise HTTPException(status_code=403, detail="You can only cancel your own bookings")
+    if booking.status == "cancelled":
+        raise HTTPException(status_code=400, detail="Booking is already cancelled")
+
+    event = db.query(Event).filter(Event.id == booking.event_id).first()
+    now_utc = datetime.now(timezone.utc)
+    if event and normalize_utc(event.date_time) <= now_utc:
+        raise HTTPException(status_code=400, detail="Cannot cancel a booking after the event has started")
+
+    booking.status = "cancelled"
+    if event:
+        event.seats_available += booking.tickets
+
+    db.commit()
+    db.refresh(booking)
+    return booking
+=== backend/app/models.py
+from datetime import datetime, timezone
+from sqlalchemy import Column, Integer, String, Float, DateTime, ForeignKey
+from sqlalchemy.orm import relationship
+from .database import Base
+
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, index=True)
+    username = Column(String, unique=True, index=True, nullable=False)
+    email = Column(String, unique=True, index=True, nullable=False)
+    hashed_password = Column(String, nullable=False)
+    role = Column(String, default="user", nullable=False)  # 'user' or 'admin'
+
+    bookings = relationship("Booking", back_populates="user")
+
+class Event(Base):
+    __tablename__ = "events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    event_code = Column(String, unique=True, index=True, nullable=False)
+    name = Column(String, index=True, nullable=False)
+    venue = Column(String, index=True, nullable=False)
+    category = Column(String, index=True, nullable=False)
+    date_time = Column(DateTime, nullable=False)
+    ticket_price = Column(Float, nullable=False)
+    seats_available = Column(Integer, nullable=False)
+
+    bookings = relationship("Booking", back_populates="event", cascade="all, delete-orphan")
+
+class Booking(Base):
+    __tablename__ = "bookings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    event_id = Column(Integer, ForeignKey("events.id"), nullable=False)
+    tickets = Column(Integer, nullable=False)
+    total_price = Column(Float, nullable=False)
+    booked_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
+    status = Column(String, default="confirmed", nullable=False)  # 'confirmed' or 'cancelled'
+
+    user = relationship("User", back_populates="bookings")
+    event = relationship("Event", back_populates="bookings")
+=== backend/app/schemas.py
+from datetime import datetime
+from typing import Optional
+from pydantic import BaseModel, Field, field_validator
+
+class UserCreate(BaseModel):
+    username: str = Field(..., min_length=3)
+    email: str
+    password: str = Field(..., min_length=6)
+    role: Optional[str] = "user"
+
+class UserLogin(BaseModel):
+    email: str
+    password: str
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    role: str
+    username: str
+
+class EventBase(BaseModel):
+    event_code: str = Field(..., min_length=2)
+    name: str = Field(..., min_length=1)
+    venue: str = Field(..., min_length=1)
+    category: str = Field(..., min_length=1)
+    date_time: datetime
+    ticket_price: float = Field(..., ge=0)
+    seats_available: int = Field(..., ge=0)
+
+class EventCreate(EventBase):
+    pass
+
+class EventUpdate(BaseModel):
+    event_code: Optional[str] = None
+    name: Optional[str] = None
+    venue: Optional[str] = None
+    category: Optional[str] = None
+    date_time: Optional[datetime] = None
+    ticket_price: Optional[float] = Field(None, ge=0)
+    seats_available: Optional[int] = Field(None, ge=0)
+
+class EventOut(EventBase):
+    id: int
+
+    class Config:
+        from_attributes = True
+
+class BookRequest(BaseModel):
+    tickets: int
+
+    @field_validator("tickets")
+    @classmethod
+    def check_whole_positive(cls, v):
+        if not isinstance(v, int) or v < 1:
+            raise ValueError("tickets must be a whole number of at least 1")
+        return v
+
+class AddSeatsRequest(BaseModel):
+    seats: int = Field(..., ge=1)
+
+class BookingOut(BaseModel):
+    id: int
+    user_id: int
+    event_id: int
+    tickets: int
+    total_price: float
+    booked_at: datetime
+    status: str
+    event: Optional[EventOut] = None
+
+    class Config:
+        from_attributes = True
+=== backend/tests/test_api.py
+from datetime import datetime, timedelta, timezone
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from app.main import app
+from app.database import Base, get_db
+
+SQLALCHEMY_TEST_URL = "sqlite:///./test_event_booking.db"
+engine = create_engine(SQLALCHEMY_TEST_URL, connect_args={"check_same_thread": False})
+TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+
+def override_get_db():
+    db = TestingSessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+app.dependency_overrides[get_db] = override_get_db
+
+@pytest.fixture(autouse=True)
+def setup_database():
+    Base.metadata.drop_all(bind=engine)
+    Base.metadata.create_all(bind=engine)
+    yield
+    Base.metadata.drop_all(bind=engine)
+
+client = TestClient(app)
+
+def register_and_login(username, email, password, role="user"):
+    res = client.post("/api/auth/register", json={
+        "username": username,
+        "email": email,
+        "password": password,
+        "role": role
+    })
+    assert res.status_code == 201
+    return res.json()["access_token"]
+
+def auth_header(token):
+    return {"Authorization": f"Bearer {token}"}
+
+def future_iso(days=5):
+    return (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()
+
+def past_iso(days=2):
+    return (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+
+def test_admin_can_create_event_and_duplicate_code_rejected():
+    admin_token = register_and_login("admin1", "admin@test.com", "secret123", role="admin")
+    payload = {
+        "event_code": "CONF-2026",
+        "name": "AI Dev Summit",
+        "venue": "Bengaluru Convention Center",
+        "category": "conference",
+        "date_time": future_iso(10),
+        "ticket_price": 1500.0,
+        "seats_available": 100
+    }
+    res1 = client.post("/api/events", json=payload, headers=auth_header(admin_token))
+    assert res1.status_code == 201
+    assert res1.json()["event_code"] == "CONF-2026"
+
+    # Duplicate event code must fail
+    res2 = client.post("/api/events", json=payload, headers=auth_header(admin_token))
+    assert res2.status_code == 400
+    assert "already exists" in res2.json()["detail"]
+
+def test_standard_user_cannot_create_or_delete_events():
+    user_token = register_and_login("user1", "user@test.com", "secret123", role="user")
+    payload = {
+        "event_code": "ROCK-01",
+        "name": "Indie Fest",
+        "venue": "Mumbai Arena",
+        "category": "concert",
+        "date_time": future_iso(7),
+        "ticket_price": 800.0,
+        "seats_available": 50
+    }
+    res = client.post("/api/events", json=payload, headers=auth_header(user_token))
+    assert res.status_code == 403
+
+def test_booking_validation_seats_and_price_snapshot():
+    admin_token = register_and_login("admin1", "admin@test.com", "secret123", role="admin")
+    user_token = register_and_login("user1", "user@test.com", "secret123", role="user")
+
+    ev = client.post("/api/events", json={
+        "event_code": "SPRT-99",
+        "name": "Championship Final",
+        "venue": "Ahmedabad Stadium",
+        "category": "sports",
+        "date_time": future_iso(3),
+        "ticket_price": 500.0,
+        "seats_available": 4
+    }, headers=auth_header(admin_token)).json()
+
+    # Overbooking rejected & seats unchanged
+    bad_book = client.post(f"/api/events/{ev['id']}/book", json={"tickets": 5}, headers=auth_header(user_token))
+    assert bad_book.status_code == 400
+
+    # Zero or negative tickets rejected
+    zero_book = client.post(f"/api/events/{ev['id']}/book", json={"tickets": 0}, headers=auth_header(user_token))
+    assert zero_book.status_code == 422
+
+    # Valid booking of 3 tickets
+    good_book = client.post(f"/api/events/{ev['id']}/book", json={"tickets": 3}, headers=auth_header(user_token))
+    assert good_book.status_code == 201
+    data = good_book.json()
+    assert data["tickets"] == 3
+    assert data["total_price"] == 1500.0
+    assert data["status"] == "confirmed"
+
+    # Verify remaining seat is 1
+    events_list = client.get("/api/events", headers=auth_header(user_token)).json()
+    assert events_list[0]["seats_available"] == 1
+
+def test_cannot_book_past_event():
+    admin_token = register_and_login("admin1", "admin@test.com", "secret123", role="admin")
+    user_token = register_and_login("user1", "user@test.com", "secret123", role="user")
+
+    ev = client.post("/api/events", json={
+        "event_code": "PAST-01",
+        "name": "Old Show",
+        "venue": "City Hall",
+        "category": "theatre",
+        "date_time": past_iso(1),
+        "ticket_price": 300.0,
+        "seats_available": 20
+    }, headers=auth_header(admin_token)).json()
+
+    res = client.post(f"/api/events/{ev['id']}/book", json={"tickets": 1}, headers=auth_header(user_token))
+    assert res.status_code == 400
+    assert "already passed" in res.json()["detail"]
+
+def test_cancellation_ownership_double_cancel_and_seat_restoration():
+    admin_token = register_and_login("admin1", "admin@test.com", "secret123", role="admin")
+    user1_token = register_and_login("user1", "user1@test.com", "secret123", role="user")
+    user2_token = register_and_login("user2", "user2@test.com", "secret123", role="user")
+
+    ev = client.post("/api/events", json={
+        "event_code": "THTR-10",
+        "name": "Hamlet Live",
+        "venue": "National Theatre",
+        "category": "theatre",
+        "date_time": future_iso(4),
+        "ticket_price": 400.0,
+        "seats_available": 10
+    }, headers=auth_header(admin_token)).json()
+
+    booking = client.post(f"/api/events/{ev['id']}/book", json={"tickets": 4}, headers=auth_header(user1_token)).json()
+
+    # User 2 cannot cancel User 1's booking
+    forbidden = client.post(f"/api/bookings/{booking['id']}/cancel", headers=auth_header(user2_token))
+    assert forbidden.status_code == 403
+
+    # User 1 cancels booking -> seats restored from 6 back to 10
+    cancelled = client.post(f"/api/bookings/{booking['id']}/cancel", headers=auth_header(user1_token))
+    assert cancelled.status_code == 200
+    assert cancelled.json()["status"] == "cancelled"
+
+    events_after = client.get("/api/events", headers=auth_header(user1_token)).json()
+    assert events_after[0]["seats_available"] == 10
+
+    # Double cancellation rejected
+    double_cancel = client.post(f"/api/bookings/{booking['id']}/cancel", headers=auth_header(user1_token))
+    assert double_cancel.status_code == 400
+
+def test_search_and_admin_add_seats():
+    admin_token = register_and_login("admin1", "admin@test.com", "secret123", role="admin")
+    user_token = register_and_login("user1", "user@test.com", "secret123", role="user")
+
+    ev = client.post("/api/events", json={
+        "event_code": "JAZZ-22",
+        "name": "Midnight Jazz",
+        "venue": "Blue Note Club",
+        "category": "concert",
+        "date_time": future_iso(6),
+        "ticket_price": 1200.0,
+        "seats_available": 15
+    }, headers=auth_header(admin_token)).json()
+
+    # Add 25 seats
+    updated = client.post(f"/api/events/{ev['id']}/add-seats", json={"seats": 25}, headers=auth_header(admin_token)).json()
+    assert updated["seats_available"] == 40
+
+    # Search by category and price range
+    search_res = client.get("/api/events/search?category=concert&min_price=1000&max_price=1500", headers=auth_header(user_token))
+    assert search_res.status_code == 200
+    assert len(search_res.json()) == 1
+    assert search_res.json()[0]["event_code"] == "JAZZ-22"
+=== frontend/package.json
+{
+  "name": "event-ticket-booking-frontend",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "axios": "^1.7.9",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "react-router-dom": "^7.1.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.0.0",
+    "@testing-library/jest-dom": "^6.6.3",
+    "@testing-library/react": "^16.1.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "jsdom": "^25.0.1",
+    "tailwindcss": "^4.0.0",
+    "vite": "^6.0.7",
+    "vitest": "^2.1.8"
+  }
+}
+=== frontend/vite.config.js
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
+
+export default defineConfig({
+  plugins: [react(), tailwindcss()],
+  server: {
+    proxy: {
+      '/api': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: true,
+      },
+    },
+  },
+  test: {
+    environment: 'jsdom',
+    globals: true,
+  },
+});
+=== frontend/index.html
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>EventPass | Event Ticket Booking System</title>
+  </head>
+  <body class="bg-slate-50 text-slate-900 antialiased">
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
+=== frontend/src/App.jsx
+import React, { useState, useEffect } from 'react';
+import apiClient from './api/client';
+import AuthForm from './components/AuthForm';
+import EventCard from './components/EventCard';
+import AdminEventModal from './components/AdminEventModal';
+import MyBookings from './components/MyBookings';
+
+export default function App() {
+  const [auth, setAuth] = useState(() => ({
+    token: localStorage.getItem('token'),
+    role: localStorage.getItem('role'),
+    username: localStorage.getItem('username'),
+  }));
+
+  const [tab, setTab] = useState('events');
+  const [events, setEvents] = useState([]);
+  const [bookings, setBookings] = useState([]);
+  const [filters, setFilters] = useState({
+    name: '',
+    venue: '',
+    category: '',
+    min_price: '',
+    max_price: '',
+  });
+  const [banner, setBanner] = useState({ type: '', text: '' });
+  const [showModal, setShowModal] = useState(false);
+  const [editingEvent, setEditingEvent] = useState(null);
+
+  const notify = (type, text) => {
+    setBanner({ type, text });
+    setTimeout(() => setBanner({ type: '', text: '' }), 4000);
+  };
+
+  const fetchEvents = async () => {
+    try {
+      const params = {};
+      Object.entries(filters).forEach(([k, v]) => {
+        if (v !== '') params[k] = v;
+      });
+      const endpoint = Object.keys(params).length ? '/events/search' : '/events';
+      const { data } = await apiClient.get(endpoint, { params });
+      setEvents(data);
+    } catch (err) {
+      notify('error', err.response?.data?.detail || 'Failed to load events');
+    }
+  };
+
+  const fetchBookings = async () => {
+    try {
+      const { data } = await apiClient.get('/bookings/me');
+      setBookings(data);
+    } catch (err) {
+      notify('error', err.response?.data?.detail || 'Failed to load bookings');
+    }
+  };
+
+  useEffect(() => {
+    if (auth.token) {
+      fetchEvents();
+      fetchBookings();
+    }
+  }, [auth.token]);
+
+  const handleLogout = () => {
+    localStorage.clear();
+    setAuth({ token: null, role: null, username: null });
+  };
+
+  const handleBook = async (eventId, tickets) => {
+    try {
+      await apiClient.post(`/events/${eventId}/book`, { tickets });
+      notify('success', `Successfully booked ${tickets} ticket(s)!`);
+      fetchEvents();
+      fetchBookings();
+    } catch (err) {
+      notify('error', err.response?.data?.detail || 'Booking failed');
+    }
+  };
+
+  const handleCancelBooking = async (bookingId) => {
+    try {
+      await apiClient.post(`/bookings/${bookingId}/cancel`);
+      notify('success', 'Booking cancelled and seats restored.');
+      fetchEvents();
+      fetchBookings();
+    } catch (err) {
+      notify('error', err.response?.data?.detail || 'Cancellation failed');
+    }
+  };
+
+  const handleSaveEvent = async (payload) => {
+    try {
+      if (editingEvent) {
+        await apiClient.put(`/events/${editingEvent.id}`, payload);
+        notify('success', 'Event updated.');
+      } else {
+        await apiClient.post('/events', payload);
+        notify('success', 'Event created.');
+      }
+      setShowModal(false);
+      setEditingEvent(null);
+      fetchEvents();
+    } catch (err) {
+      notify('error', err.response?.data?.detail || 'Failed to save event');
+    }
+  };
+
+  const handleDeleteEvent = async (eventId) => {
+    try {
+      await apiClient.delete(`/events/${eventId}`);
+      notify('success', 'Event deleted.');
+      fetchEvents();
+    } catch (err) {
+      notify('error', err.response?.data?.detail || 'Failed to delete event');
+    }
+  };
+
+  const handleAddSeats = async (eventId, seats) => {
+    try {
+      await apiClient.post(`/events/${eventId}/add-seats`, { seats });
+      notify('success', `Added ${seats} seats.`);
+      fetchEvents();
+    } catch (err) {
+      notify('error', err.response?.data?.detail || 'Failed to add seats');
+    }
+  };
+
+  if (!auth.token) {
+    return (
+      <AuthForm
+        onAuthSuccess={(data) =>
+          setAuth({ token: data.access_token, role: data.role, username: data.username })
+        }
+      />
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-50">
+      <header className="bg-white border-b border-slate-200 sticky top-0 z-10">
+        <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between">
+          <div className="flex items-center gap-6">
+            <span className="text-xl font-bold text-indigo-600">EventPass</span>
+            <nav className="flex gap-2">
+              <button
+                onClick={() => setTab('events')}
+                className={`px-3 py-1.5 rounded-lg text-sm font-medium ${
+                  tab === 'events' ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                Upcoming Events
+              </button>
+              <button
+                onClick={() => setTab('bookings')}
+                className={`px-3 py-1.5 rounded-lg text-sm font-medium ${
+                  tab === 'bookings' ? 'bg-indigo-50 text-indigo-700' : 'text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                My Bookings ({bookings.length})
+              </button>
+            </nav>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <span className="text-xs px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 font-medium">
+              {auth.username} ({auth.role})
+            </span>
+            <button
+              onClick={handleLogout}
+              className="text-sm text-slate-600 hover:text-red-600 font-medium"
+            >
+              Logout
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-6xl mx-auto px-4 py-8">
+        {banner.text && (
+          <div
+            className={`mb-6 p-3.5 rounded-xl text-sm border ${
+              banner.type === 'error'
+                ? 'bg-red-50 text-red-700 border-red-200'
+                : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+            }`}
+          >
+            {banner.text}
+          </div>
+        )}
+
+        {tab === 'events' ? (
+          <>
+            <div className="bg-white p-4 rounded-xl border border-slate-200 mb-6 flex flex-wrap gap-3 items-end">
+              <div className="flex-1 min-w-[160px]">
+                <label className="block text-xs text-slate-500 mb-1">Event Name</label>
+                <input
+                  placeholder="Search name..."
+                  value={filters.name}
+                  onChange={(e) => setFilters({ ...filters, name: e.target.value })}
+                  className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-sm"
+                />
+              </div>
+              <div className="flex-1 min-w-[140px]">
+                <label className="block text-xs text-slate-500 mb-1">Venue</label>
+                <input
+                  placeholder="City or venue..."
+                  value={filters.venue}
+                  onChange={(e) => setFilters({ ...filters, venue: e.target.value })}
+                  className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-sm"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-500 mb-1">Category</label>
+                <select
+                  value={filters.category}
+                  onChange={(e) => setFilters({ ...filters, category: e.target.value })}
+                  className="px-3 py-1.5 border border-slate-300 rounded-lg text-sm bg-white"
+                >
+                  <option value="">All</option>
+                  <option value="concert">Concert</option>
+                  <option value="conference">Conference</option>
+                  <option value="sports">Sports</option>
+                  <option value="theatre">Theatre</option>
+                </select>
+              </div>
+              <div className="w-24">
+                <label className="block text-xs text-slate-500 mb-1">Min ₹</label>
+                <input
+                  type="number"
+                  value={filters.min_price}
+                  onChange={(e) => setFilters({ ...filters, min_price: e.target.value })}
+                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-sm"
+                />
+              </div>
+              <div className="w-24">
+                <label className="block text-xs text-slate-500 mb-1">Max ₹</label>
+                <input
+                  type="number"
+                  value={filters.max_price}
+                  onChange={(e) => setFilters({ ...filters, max_price: e.target.value })}
+                  className="w-full px-2.5 py-1.5 border border-slate-300 rounded-lg text-sm"
+                />
+              </div>
+              <button
+                onClick={fetchEvents}
+                className="px-4 py-1.5 bg-slate-900 text-white text-sm font-medium rounded-lg hover:bg-slate-800"
+              >
+                Search
+              </button>
+              {auth.role === 'admin' && (
+                <button
+                  onClick={() => {
+                    setEditingEvent(null);
+                    setShowModal(true);
+                  }}
+                  className="px-4 py-1.5 bg-indigo-600 text-white text-sm font-medium rounded-lg hover:bg-indigo-700 ml-auto"
+                >
+                  + Add Event
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+              {events.map((ev) => (
+                <EventCard
+                  key={ev.id}
+                  event={ev}
+                  isAdmin={auth.role === 'admin'}
+                  onBook={handleBook}
+                  onDelete={handleDeleteEvent}
+                  onAddSeats={handleAddSeats}
+                  onEdit={(e) => {
+                    setEditingEvent(e);
+                    setShowModal(true);
+                  }}
+                />
+              ))}
+            </div>
+          </>
+        ) : (
+          <MyBookings bookings={bookings} onCancel={handleCancelBooking} />
+        )}
+      </main>
+
+      {showModal && (
+        <AdminEventModal
+          initialEvent={editingEvent}
+          onClose={() => {
+            setShowModal(false);
+            setEditingEvent(null);
+          }}
+          onSave={handleSaveEvent}
+        />
+      )}
+    </div>
+  );
+}
+=== frontend/src/main.jsx
+import React from 'react';
+import ReactDOM from 'react-dom/client';
+import App from './App';
+import './index.css';
+
+ReactDOM.createRoot(document.getElementById('root')).render(
+  <React.StrictMode>
+    <App />
+  </React.StrictMode>
+);
+=== frontend/src/index.css
+@import "tailwindcss";
+frontend/src:
+App.jsx
+__tests__
+api
+components
+index.css
+main.jsx
+
+frontend/src/__tests__:
+EventCard.test.jsx
+
+frontend/src/api:
+client.js
+
+frontend/src/components:
+AdminEventModal.jsx
+AuthForm.jsx
+EventCard.jsx
+MyBookings.jsx
+Python 3.14.8
+Python 3.14.8
+install_tools.bat
+node.exe
+node_modules
+nodevars.bat
+npm
+npm.cmd
+npm.ps1
+npx
+npx.cmd
+npx.ps1
