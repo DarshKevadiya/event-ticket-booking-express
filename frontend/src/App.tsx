@@ -1,13 +1,17 @@
 import { Navigate, Route, Routes } from 'react-router';
 import { RequireAdmin, RequireSession } from './auth/guards';
 import { SessionProvider } from './auth/session';
+import { AdminLayout } from './components/AdminLayout';
 import { Layout } from './components/Layout';
 import { ToastProvider } from './components/Toast';
 import { AdminPage } from './pages/AdminPage';
 import { BookingsPage } from './pages/BookingsPage';
+import { EventBookingsPage } from './pages/EventBookingsPage';
 import { EventsPage } from './pages/EventsPage';
+import { FindTicketPage } from './pages/FindTicketPage';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
+import { TeamPage } from './pages/TeamPage';
 
 export function App() {
   return (
@@ -21,7 +25,12 @@ export function App() {
               <Route index element={<EventsPage />} />
               <Route path="/bookings" element={<BookingsPage />} />
               <Route element={<RequireAdmin />}>
-                <Route path="/admin" element={<AdminPage />} />
+                <Route path="/admin" element={<AdminLayout />}>
+                  <Route index element={<AdminPage />} />
+                  <Route path="events/:id" element={<EventBookingsPage />} />
+                  <Route path="tickets" element={<FindTicketPage />} />
+                  <Route path="team" element={<TeamPage />} />
+                </Route>
               </Route>
             </Route>
           </Route>

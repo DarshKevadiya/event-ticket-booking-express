@@ -43,7 +43,7 @@ export function TicketCard({ event, month, muted, details, actions }: TicketCard
           </p>
           <div className="mt-2">{details}</div>
         </div>
-        {actions && <div className="flex shrink-0 flex-wrap gap-2">{actions}</div>}
+        {actions && <div className="flex shrink-0 flex-wrap gap-2 sm:max-w-84 sm:justify-end">{actions}</div>}
       </div>
     </article>
   );

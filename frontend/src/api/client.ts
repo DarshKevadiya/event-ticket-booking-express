@@ -1,4 +1,15 @@
-import type { Booking, EventDetails, EventFilters, Session, TicketEvent } from './types';
+import type {
+  AdminBooking,
+  AdminEvent,
+  Booking,
+  EventDetails,
+  EventFilters,
+  EventPeriod,
+  Session,
+  Summary,
+  TicketEvent,
+  User,
+} from './types';
 
 /** Set only when the frontend is hosted separately from the API. */
 const BASE_URL: string = import.meta.env.VITE_API_URL ?? '';
@@ -47,6 +58,27 @@ export function createApi(token: string | null, onSessionExpired: () => void) {
       (await request<{ booking: Booking }>('POST', `/events/${eventId}/book`, { tickets })).booking,
     myBookings: async () => (await request<{ bookings: Booking[] }>('GET', '/bookings/me')).bookings,
     cancelBooking: (id: string) => request<unknown>('POST', `/bookings/${id}/cancel`),
+
+    // Admins only.
+    summary: async () => (await request<{ summary: Summary }>('GET', '/admin/summary')).summary,
+    adminEvents: async (period: EventPeriod, filters: EventFilters) => {
+      const query = new URLSearchParams([['when', period], ...toQuery(filters)]);
+      return (await request<{ events: AdminEvent[] }>('GET', `/admin/events?${query}`)).events;
+    },
+    cancelEvent: (id: string) =>
+      request<{ cancelledBookings: number; refundedAmount: number }>('POST', `/events/${id}/cancel`),
+    eventBookings: (id: string) =>
+      request<{ event: AdminEvent; bookings: AdminBooking[] }>('GET', `/admin/events/${id}/bookings`),
+    findBooking: async (ticketCode: string) => {
+      const path = `/admin/bookings/by-code/${encodeURIComponent(ticketCode)}`;
+      return (await request<{ booking: AdminBooking }>('GET', path)).booking;
+    },
+    cancelBookingAsAdmin: async (id: string) =>
+      (await request<{ booking: AdminBooking }>('POST', `/admin/bookings/${id}/cancel`)).booking,
+    admins: async () => (await request<{ admins: User[] }>('GET', '/admin/admins')).admins,
+    addAdmin: async (email: string) =>
+      (await request<{ admin: User }>('POST', '/admin/admins', { email })).admin,
+    removeAdmin: (id: string) => request<void>('DELETE', `/admin/admins/${id}`),
   };
 }
 

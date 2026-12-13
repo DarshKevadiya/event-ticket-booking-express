@@ -12,10 +12,11 @@ const rupees = (fractionDigits: number) =>
 const wholeRupees = rupees(0);
 const rupeesAndPaise = rupees(2);
 
-export function formatPrice(amount: number): string {
-  if (amount === 0) return 'Free';
-  return (Number.isInteger(amount) ? wholeRupees : rupeesAndPaise).format(amount);
-}
+export const formatMoney = (amount: number) =>
+  (Number.isInteger(amount) ? wholeRupees : rupeesAndPaise).format(amount);
+
+/** Like `formatMoney`, for something people pay for. */
+export const formatPrice = (amount: number) => (amount === 0 ? 'Free' : formatMoney(amount));
 
 const dateTime = new Intl.DateTimeFormat(LOCALE, {
   weekday: 'short',

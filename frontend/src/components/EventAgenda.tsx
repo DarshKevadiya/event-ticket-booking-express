@@ -5,15 +5,23 @@ import { TicketCard } from './TicketCard';
 
 const FEW_SEATS = 10;
 
-interface EventAgendaProps {
+interface EventAgendaProps<T extends TicketEvent> {
   /** Sorted by start time, as the API returns them. */
-  events: TicketEvent[];
-  renderActions: (event: TicketEvent) => ReactNode;
+  events: T[];
+  renderActions: (event: T) => ReactNode;
+  /** Extra lines under the price and seats. */
+  renderNotes?: (event: T) => ReactNode;
+  isMuted?: (event: T) => boolean;
 }
 
 /** Events in date order under a heading for each month. */
-export function EventAgenda({ events, renderActions }: EventAgendaProps) {
-  const months = new Map<string, TicketEvent[]>();
+export function EventAgenda<T extends TicketEvent>({
+  events,
+  renderActions,
+  renderNotes,
+  isMuted,
+}: EventAgendaProps<T>) {
+  const months = new Map<string, T[]>();
   for (const event of events) {
     const month = formatMonth(event.startsAt);
     months.set(month, [...(months.get(month) ?? []), event]);
@@ -29,7 +37,13 @@ export function EventAgenda({ events, renderActions }: EventAgendaProps) {
               <li key={event.id}>
                 <TicketCard
                   event={event}
-                  details={<PriceAndSeats event={event} />}
+                  muted={isMuted?.(event)}
+                  details={
+                    <>
+                      <PriceAndSeats event={event} />
+                      {renderNotes?.(event)}
+                    </>
+                  }
                   actions={renderActions(event)}
                 />
               </li>

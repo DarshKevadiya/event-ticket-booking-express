@@ -2,13 +2,14 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import type { Booking } from '../api/types';
 import { useSession } from '../auth/session';
+import { BookingDetails } from '../components/BookingDetails';
 import { Button } from '../components/Button';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { LoadState } from '../components/LoadState';
 import { TicketCard } from '../components/TicketCard';
 import { useToast } from '../components/Toast';
 import { canCancel } from '../lib/availability';
-import { formatDateTime, formatMonth, formatPrice, pluralize } from '../lib/format';
+import { formatMonth, formatPrice, pluralize } from '../lib/format';
 import { useLoad, useNow } from '../lib/hooks';
 
 export function BookingsPage() {
@@ -45,7 +46,14 @@ export function BookingsPage() {
                 event={booking.event}
                 month={formatMonth(booking.event.startsAt)}
                 muted={booking.status === 'cancelled'}
-                details={<BookingDetails booking={booking} />}
+                details={
+                  <BookingDetails
+                    booking={booking}
+                    cancelledLabel={
+                      booking.cancelledBy === 'admin' ? 'Cancelled by the organiser' : 'Cancelled'
+                    }
+                  />
+                }
                 actions={
                   canCancel(booking, now) && (
                     <Button variant="quietDanger" onClick={() => setCancelling(booking)}>
@@ -65,39 +73,11 @@ export function BookingsPage() {
           onConfirm={() => cancel(cancelling)}
           onClose={() => setCancelling(null)}
         >
-          You will give up {pluralize(cancelling.tickets, 'ticket')} for {cancelling.event.name}. This
+          You will give up {pluralize(cancelling.tickets, 'ticket')} for {cancelling.event.name}
+          {cancelling.totalPrice > 0 && ` and get ${formatPrice(cancelling.totalPrice)} back`}. This
           cannot be undone.
         </ConfirmDialog>
       )}
     </main>
-  );
-}
-
-function BookingDetails({ booking }: { booking: Booking }) {
-  const cancelled = booking.status === 'cancelled';
-  return (
-    <>
-      <p className="flex flex-wrap gap-x-4">
-        <span className="font-semibold">{pluralize(booking.tickets, 'ticket')}</span>
-        <span className="font-semibold">{formatPrice(booking.totalPrice)}</span>
-        <span className={`font-semibold ${cancelled ? 'text-danger' : 'text-sports'}`}>
-          {cancelled ? 'Cancelled' : 'Confirmed'}
-        </span>
-      </p>
-      <p className="mt-1 text-sm text-ink-soft">Booked {formatDateTime(booking.bookedAt)}</p>
-      <dl className="mt-3 flex flex-wrap gap-x-8 gap-y-2">
-        <Reference label="Ticket code" value={booking.ticketCode} />
-        {booking.paymentId && <Reference label="Payment ID" value={booking.paymentId} />}
-      </dl>
-    </>
-  );
-}
-
-function Reference({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <dt className="text-sm text-ink-soft">{label}</dt>
-      <dd className="font-mono font-semibold select-all">{value}</dd>
-    </div>
   );
 }

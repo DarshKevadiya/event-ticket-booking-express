@@ -7,7 +7,7 @@ export function Layout() {
   const links = [
     { to: '/', label: 'Events' },
     { to: '/bookings', label: 'My bookings' },
-    ...(user?.role === 'admin' ? [{ to: '/admin', label: 'Manage events' }] : []),
+    ...(user?.role === 'admin' ? [{ to: '/admin', label: 'Admin' }] : []),
   ];
 
   return (
