@@ -46,6 +46,8 @@ describe('POST /api/events/:id/book', () => {
       bookedAt: NOW.toISOString(),
       status: 'confirmed',
       cancelledAt: null,
+      cancelledBy: null,
+      refundId: null,
     });
     expect(await seatsLeft(api, user, eventId)).toBe(7);
   });
