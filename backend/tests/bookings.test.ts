@@ -30,6 +30,8 @@ describe('POST /api/events/:id/book', () => {
     expect(res.status).toBe(201);
     expect(res.body.booking).toEqual({
       id: expect.any(String),
+      ticketCode: expect.stringMatching(/^TKT-[0-9A-F]{12}$/),
+      paymentId: expect.stringMatching(/^PAY-[0-9A-F]{12}$/),
       userId: user.id,
       event: {
         id: eventId,
@@ -46,6 +48,19 @@ describe('POST /api/events/:id/book', () => {
       cancelledAt: null,
     });
     expect(await seatsLeft(api, user, eventId)).toBe(7);
+  });
+
+  it('gives every booking its own ticket code and payment ID', async () => {
+    const bookings = [(await book(1)).body.booking, (await book(1)).body.booking];
+    expect(new Set(bookings.map((b) => b.ticketCode)).size).toBe(2);
+    expect(new Set(bookings.map((b) => b.paymentId)).size).toBe(2);
+  });
+
+  it('gives a free booking a ticket code but no payment ID', async () => {
+    const free = await createEvent(api, admin, { code: 'FREE-01', price: 0 });
+    const { booking } = (await book(2, user, free.id)).body;
+    expect(booking.ticketCode).toMatch(/^TKT-/);
+    expect(booking.paymentId).toBeNull();
   });
 
   it('allows booking exactly the seats that are left', async () => {
@@ -117,6 +132,13 @@ describe('GET /api/bookings/me', () => {
     await book(4, other);
     const bookings = await myBookings();
     expect(bookings.map((b: { tickets: number }) => b.tickets)).toEqual([2, 1]);
+  });
+
+  it('shows the same ticket code and payment ID as when booking, even after cancelling', async () => {
+    const { id, ticketCode, paymentId } = (await book(2)).body.booking;
+    expect((await myBookings())[0]).toMatchObject({ ticketCode, paymentId });
+    expect((await cancel(id)).body.booking).toMatchObject({ ticketCode, paymentId });
+    expect((await myBookings())[0]).toMatchObject({ ticketCode, paymentId });
   });
 
   it('keeps the price paid when the event price changes later', async () => {

@@ -36,6 +36,21 @@ describe('my bookings page', () => {
     }
   });
 
+  it('shows the ticket code and payment ID of each booking', async () => {
+    const run = { ...jazz, name: 'Free Run' };
+    const free = { ...booking, id: 'b2', event: run, ticketCode: 'TKT-FREE', totalPrice: 0, paymentId: null };
+    fakeServer({ 'GET /api/bookings/me': () => [200, { bookings: [booking, free] }] });
+    renderApp('/bookings', user);
+
+    const paid = within(await screen.findByRole('article', { name: jazz.name }));
+    expect(paid.getByText('Ticket code').nextSibling).toHaveTextContent('TKT-0A1B2C3D4E5F');
+    expect(paid.getByText('Payment ID').nextSibling).toHaveTextContent('PAY-F5E4D3C2B1A0');
+
+    const unpaid = within(screen.getByRole('article', { name: 'Free Run' }));
+    expect(unpaid.getByText('Ticket code').nextSibling).toHaveTextContent('TKT-FREE');
+    expect(unpaid.queryByText('Payment ID')).not.toBeInTheDocument();
+  });
+
   it('cancels after a confirmation', async () => {
     let status = 'confirmed';
     fakeServer({

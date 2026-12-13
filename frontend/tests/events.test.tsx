@@ -85,7 +85,9 @@ describe('booking tickets', () => {
     expect(within(dialog).getByText('₹1,500')).toBeInTheDocument();
     await userEvent.click(within(dialog).getByRole('button', { name: 'Book 3 tickets' }));
 
-    expect(await screen.findByRole('status')).toHaveTextContent('Booked 3 tickets for Midnight Jazz');
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      'Booked 3 tickets for Midnight Jazz. Ticket code: TKT-0A1B2C3D4E5F',
+    );
     expect(await screen.findByText(/2 seats left/)).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(calls.find((call) => call.method === 'POST')!.body).toEqual({ tickets: 3 });

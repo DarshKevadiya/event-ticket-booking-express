@@ -23,6 +23,8 @@ export const jazz: TicketEvent = {
 
 export const booking: Booking = {
   id: 'b1',
+  ticketCode: 'TKT-0A1B2C3D4E5F',
+  paymentId: 'PAY-F5E4D3C2B1A0',
   event: jazz,
   tickets: 2,
   totalPrice: 1000,
