@@ -3,6 +3,8 @@ import express, { type Express } from 'express';
 import helmet from 'helmet';
 import type pg from 'pg';
 import { adminRoutes } from './admin/admin.routes.js';
+import { readSummary } from './admin/summary.repository.js';
+import { TeamService } from './admin/team.service.js';
 import { authRoutes } from './auth/auth.routes.js';
 import { requireAdmin, requireAuth } from './auth/auth.middleware.js';
 import { AuthService } from './auth/auth.service.js';
@@ -39,7 +41,17 @@ export function createApp({ pool, config, now }: AppDependencies): Express {
   const bookings = new BookingService(pool, now);
   app.use('/api/events', requireAuth(auth), eventRoutes(events), eventBookingRoutes(bookings));
   app.use('/api/bookings', requireAuth(auth), bookingRoutes(bookings));
-  app.use('/api/admin', requireAuth(auth), requireAdmin, adminRoutes({ bookings }));
+  app.use(
+    '/api/admin',
+    requireAuth(auth),
+    requireAdmin,
+    adminRoutes({
+      events,
+      bookings,
+      team: new TeamService(pool),
+      readSummary: () => readSummary(pool, now()),
+    }),
+  );
 
   app.use(unknownRouteHandler);
   app.use(errorHandler);

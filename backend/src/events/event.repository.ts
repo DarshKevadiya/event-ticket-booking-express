@@ -1,7 +1,7 @@
 import type { Queryable } from '../db/database.js';
 import { notFound } from '../shared/errors.js';
 import type { EventChanges, NewEvent } from './event.schemas.js';
-import type { EventFilters } from './search.schemas.js';
+import type { EventFilters, EventPeriod } from './search.schemas.js';
 
 export interface Event extends NewEvent {
   id: string;
@@ -57,7 +57,36 @@ export async function findUpcomingEvents(
   now: Date,
   filters: EventFilters = {},
 ): Promise<Event[]> {
-  const conditions = ['deleted_at IS NULL', 'cancelled_at IS NULL'];
+  const { where, values } = filterEvents('upcoming', now, filters);
+  const { rows } = await db.query<Event>(
+    `SELECT ${EVENT_COLUMNS} FROM events
+     WHERE ${where} AND cancelled_at IS NULL
+     ORDER BY starts_at, code`,
+    values,
+  );
+  return rows;
+}
+
+/** Includes cancelled events. Upcoming ones come soonest first, past ones latest first. */
+export async function findAdminEvents(
+  db: Queryable,
+  now: Date,
+  period: EventPeriod,
+  filters: EventFilters,
+): Promise<AdminEvent[]> {
+  const { where, values } = filterEvents(period, now, filters);
+  const { rows } = await db.query<AdminEvent>(
+    `${SELECT_ADMIN_EVENT}
+     WHERE ${where}
+     ORDER BY starts_at ${period === 'past' ? 'DESC' : 'ASC'}, code`,
+    values,
+  );
+  return rows;
+}
+
+/** Builds the WHERE clause that the event listings share, with its parameters. */
+function filterEvents(period: EventPeriod, now: Date, filters: EventFilters) {
+  const conditions = ['deleted_at IS NULL'];
   const values: unknown[] = [];
   const where = (comparison: string, value: unknown) => {
     if (value === undefined) return;
@@ -65,7 +94,7 @@ export async function findUpcomingEvents(
     conditions.push(`${comparison} $${values.length}`);
   };
 
-  where('starts_at >', now);
+  where(period === 'past' ? 'starts_at <=' : 'starts_at >', now);
   where('name ILIKE', containsPattern(filters.name));
   where('venue ILIKE', containsPattern(filters.venue));
   where('category =', filters.category);
@@ -74,13 +103,7 @@ export async function findUpcomingEvents(
   where('price >=', filters.minPrice);
   where('price <=', filters.maxPrice);
 
-  const { rows } = await db.query<Event>(
-    `SELECT ${EVENT_COLUMNS} FROM events
-     WHERE ${conditions.join(' AND ')}
-     ORDER BY starts_at, code`,
-    values,
-  );
-  return rows;
+  return { where: conditions.join(' AND '), values };
 }
 
 /** Builds a "contains" LIKE pattern in which the user's own wildcards are literal. */

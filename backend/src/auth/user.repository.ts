@@ -44,6 +44,21 @@ export async function findUserById(db: Queryable, id: string): Promise<User | un
   return rows[0];
 }
 
-export async function promoteToAdmin(db: Queryable, id: string): Promise<void> {
-  await db.query(`UPDATE users SET role = 'admin' WHERE id = $1`, [id]);
+export async function setRole(db: Queryable, id: string, role: Role): Promise<void> {
+  await db.query('UPDATE users SET role = $2 WHERE id = $1', [id, role]);
+}
+
+export async function findAdmins(db: Queryable): Promise<User[]> {
+  const { rows } = await db.query<User>(
+    `SELECT ${USER_COLUMNS} FROM users WHERE role = 'admin' ORDER BY name, email`,
+  );
+  return rows;
+}
+
+/** Locks every admin until the transaction ends, so that changes to them take turns. */
+export async function lockAdmins(db: Queryable): Promise<User[]> {
+  const { rows } = await db.query<User>(
+    `SELECT ${USER_COLUMNS} FROM users WHERE role = 'admin' ORDER BY id FOR UPDATE`,
+  );
+  return rows;
 }

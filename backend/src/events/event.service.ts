@@ -3,8 +3,10 @@ import { cancelEventBookings, hasConfirmedBookings } from '../bookings/booking.r
 import { isUniqueViolation, withTransaction } from '../db/database.js';
 import { badRequest, conflict } from '../shared/errors.js';
 import {
+  type AdminEvent,
   changeSeats,
   type Event,
+  findAdminEvents,
   findUpcomingEvents,
   insertEvent,
   lockEvent,
@@ -14,7 +16,7 @@ import {
 } from './event.repository.js';
 import { assertNotCancelled } from './event.rules.js';
 import { type EventChanges, MAX_SEATS, type NewEvent } from './event.schemas.js';
-import type { EventFilters } from './search.schemas.js';
+import type { EventFilters, EventPeriod } from './search.schemas.js';
 
 export class EventService {
   constructor(
@@ -24,6 +26,10 @@ export class EventService {
 
   listUpcoming(filters?: EventFilters): Promise<Event[]> {
     return findUpcomingEvents(this.pool, this.now(), filters);
+  }
+
+  listForAdmin(period: EventPeriod, filters: EventFilters): Promise<AdminEvent[]> {
+    return findAdminEvents(this.pool, this.now(), period, filters);
   }
 
   async create(event: NewEvent): Promise<Event> {

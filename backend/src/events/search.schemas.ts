@@ -47,4 +47,9 @@ export const searchEventsSchema = z
     { path: ['maxPrice'], error: 'The maximum price must not be below the minimum price.' },
   );
 
+export const eventPeriodSchema = z.object({
+  when: z.enum(['upcoming', 'past'], 'Must be "upcoming" or "past".').default('upcoming'),
+});
+
+export type EventPeriod = z.output<typeof eventPeriodSchema>['when'];
 export type EventFilters = z.output<typeof searchEventsSchema>;

@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 const BCRYPT_MAX_BYTES = 72;
 
-const email = z
+export const emailSchema = z
   .string('Email is required.')
   .trim()
   .toLowerCase()
@@ -14,7 +14,7 @@ export const registerSchema = z.object({
     .trim()
     .min(1, 'Name is required.')
     .max(100, 'Name must be at most 100 characters.'),
-  email,
+  email: emailSchema,
   password: z
     .string('Password is required.')
     .min(8, 'Password must be at least 8 characters.')
@@ -23,7 +23,7 @@ export const registerSchema = z.object({
 });
 
 export const loginSchema = z.object({
-  email,
+  email: emailSchema,
   password: z.string('Password is required.').min(1, 'Password is required.'),
 });
 

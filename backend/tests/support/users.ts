@@ -18,7 +18,7 @@ export async function registerUser(api: TestAgent, name = 'Asha'): Promise<TestU
   return { id: res.body.user.id, auth: { Authorization: `Bearer ${res.body.token}` } };
 }
 
-/** The API cannot create admins on purpose, so tests promote a user in the database. */
+/** Only an admin can add another one, so tests promote the first in the database. */
 export async function registerAdmin(api: TestAgent, pool: pg.Pool): Promise<TestUser> {
   const admin = await registerUser(api, 'Admin');
   await pool.query(`UPDATE users SET role = 'admin' WHERE id = $1`, [admin.id]);
