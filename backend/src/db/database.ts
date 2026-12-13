@@ -8,7 +8,11 @@ export type Queryable = Pick<pg.Pool | pg.PoolClient, 'query'>;
 pg.types.setTypeParser(pg.types.builtins.NUMERIC, Number);
 
 export function createPool(connectionString: string): pg.Pool {
-  return new pg.Pool({ connectionString });
+  const pool = new pg.Pool({ connectionString });
+  // Hosted databases close idle connections. The pool replaces them by itself, but Node.js
+  // would end the process if nothing listened for the error.
+  pool.on('error', (error) => console.error('Idle database connection lost:', error.message));
+  return pool;
 }
 
 /** Runs `work` in a transaction: commits if it resolves, rolls back if it throws. */
