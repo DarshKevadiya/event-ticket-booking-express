@@ -80,6 +80,18 @@ cd frontend && npm test
 Use `npm run coverage` in either folder for a coverage report. The backend suite wipes its
 database, so it refuses to run unless the database name ends in `_test`.
 
+## Deploy to Vercel
+
+`vercel.json` deploys both parts as one Vercel project: the frontend as static files, and the API
+as a function (`api/index.mjs`) on the same domain.
+
+1. Import this repository in Vercel and keep the repository root as the root directory.
+2. Set these environment variables:
+   - `DATABASE_URL`: a hosted PostgreSQL database. Use its pooled connection string.
+   - `JWT_SECRET`: at least 32 random characters, different from your local one.
+3. Deploy. The build applies new database migrations to `DATABASE_URL`.
+4. Create the first admin with `npm run admin:create`, with `DATABASE_URL` set to the hosted database.
+
 ## API
 
 All routes except register and login need an `Authorization: Bearer <token>` header.
